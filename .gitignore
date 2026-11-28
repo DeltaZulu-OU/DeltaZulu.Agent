@@ -378,7 +378,7 @@ FodyWeavers.xsd
 *.db.wal
 
 # Lock file
-packages.lock.json
+
 
 # Custom
 /buffer/agentd
