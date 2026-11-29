@@ -20,16 +20,20 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - name: Restore published packages and capture locks
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify published package hashes, locks and regressions
         shell: bash
         env:
           NuGetPackageSourceCredentials_deltazulu-github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
         run: |
           set -euo pipefail
+          check_hash() { python -c 'import hashlib,pathlib,sys; expected,path=sys.stdin.read().strip().split(maxsplit=1); actual=hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest(); print(path, actual); assert actual==expected, (actual,expected)'; }
           export NUGET_PACKAGES="$RUNNER_TEMP/qualified-feed-cache"
           dotnet restore DeltaZulu.Agent.slnx --locked-mode
-          printf '%s  %s\n' dd5c4b69554c1e6900124cc9b149ee837592ed053736f701ba7d0e4c923b1002 "$NUGET_PACKAGES/deltazulu.kql/2.0.0/deltazulu.kql.2.0.0.nupkg" | shasum -a 256 -c -
-          printf '%s  %s\n' aae7de73bf205160776de54d321daa01e015f74335c956dffd80dad9a73fa28d "$NUGET_PACKAGES/deltazulu.rx.kql/1.0.0/deltazulu.rx.kql.1.0.0.nupkg" | shasum -a 256 -c -
+          printf '%s  %s\n' dd5c4b69554c1e6900124cc9b149ee837592ed053736f701ba7d0e4c923b1002 "$NUGET_PACKAGES/deltazulu.kql/2.0.0/deltazulu.kql.2.0.0.nupkg" | check_hash
+          printf '%s  %s\n' aae7de73bf205160776de54d321daa01e015f74335c956dffd80dad9a73fa28d "$NUGET_PACKAGES/deltazulu.rx.kql/1.0.0/deltazulu.rx.kql.1.0.0.nupkg" | check_hash
           test -z "$(git status --porcelain --untracked-files=all -- ':(glob)**/packages.lock.json')"
           dotnet restore DeltaZulu.Agent.slnx --locked-mode
           dotnet build DeltaZulu.Agent.slnx -c Release --no-restore
