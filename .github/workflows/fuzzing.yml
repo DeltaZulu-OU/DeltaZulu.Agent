@@ -6,6 +6,8 @@ on:
       - '.github/workflows/fuzzing.yml'
       - 'Directory.Build.props'
       - 'Directory.Packages.props'
+      - 'NuGet.config'
+      - 'global.json'
       - 'DeltaZulu.Agent.slnx'
       - 'src/DeltaZulu.Pipeline/Inputs/Auditd/**'
       - 'src/DeltaZulu.Pipeline/Inputs/Forwarder/**'
@@ -17,6 +19,8 @@ on:
       - '.github/workflows/fuzzing.yml'
       - 'Directory.Build.props'
       - 'Directory.Packages.props'
+      - 'NuGet.config'
+      - 'global.json'
       - 'DeltaZulu.Agent.slnx'
       - 'src/DeltaZulu.Pipeline/Inputs/Auditd/**'
       - 'src/DeltaZulu.Pipeline/Inputs/Forwarder/**'
@@ -64,20 +68,15 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
-
-      - name: Authenticate GitHub Packages
-        run: >-
-          dotnet nuget add source https://nuget.pkg.github.com/deltazulu-ou/index.json
-          --name deltazulu-github
-          --username ${{ github.actor }}
-          --password ${{ secrets.GITHUB_TOKEN }}
-          --store-password-in-clear-text
+          global-json-file: global.json
 
       - name: Restore fuzz projects
+        env:
+          NuGetPackageSourceCredentials_deltazulu-github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
         run: |
-          dotnet restore tests/DeltaZulu.Agent.FuzzTests/DeltaZulu.Agent.FuzzTests.csproj
-          dotnet restore tests/DeltaZulu.Agent.FuzzHarness/DeltaZulu.Agent.FuzzHarness.csproj
+          dotnet restore tests/DeltaZulu.Agent.FuzzTests/DeltaZulu.Agent.FuzzTests.csproj --locked-mode
+          dotnet restore tests/DeltaZulu.Agent.FuzzHarness/DeltaZulu.Agent.FuzzHarness.csproj --locked-mode
+          test -z "$(git status --porcelain --untracked-files=all -- ':(glob)**/packages.lock.json')"
 
       - name: Generate Forward seed corpus
         if: matrix.name == 'Forward'

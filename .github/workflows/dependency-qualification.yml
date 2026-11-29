@@ -6,8 +6,12 @@ permissions:
   contents: read
   packages: read
 jobs:
-  capture:
-    runs-on: windows-latest
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -16,18 +20,16 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - name: Register read-only package source
-        run: dotnet nuget add source https://nuget.pkg.github.com/deltazulu-ou/index.json --name deltazulu-github
-      - name: Capture and qualify current dependency graph
+      - name: Qualify committed dependency graph
         shell: bash
         env:
           NuGetPackageSourceCredentials_deltazulu-github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
         run: |
           set -euo pipefail
           test "$(dotnet --version)" = 10.0.404
-          dotnet restore DeltaZulu.Agent.slnx --force-evaluate -p:RestoreLockedMode=false
           dotnet restore DeltaZulu.Agent.slnx --locked-mode
-          find src tests -name packages.lock.json -print
+          test -z "$(git status --porcelain --untracked-files=all -- ':(glob)**/packages.lock.json')"
+          git ls-files '*packages.lock.json'
           dotnet build DeltaZulu.Agent.slnx -c Release --no-restore
           dotnet test DeltaZulu.Agent.slnx -c Release --no-build --no-restore
       - name: Audit resolved dependency graph
@@ -39,18 +41,8 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: dependency-locks
+          name: dependency-locks-${{ matrix.os }}
           path: |
             src/**/packages.lock.json
             tests/**/packages.lock.json
           if-no-files-found: error
-      - name: Record generated lockfiles
-        if: always()
-        shell: bash
-        run: |
-          while IFS= read -r file; do
-            echo "LOCKFILE_BEGIN $file"
-            cat "$file"
-            echo
-            echo "LOCKFILE_END $file"
-          done < <(find src tests -name packages.lock.json | sort)
