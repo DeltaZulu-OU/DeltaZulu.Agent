@@ -1,14 +1,14 @@
 <Project>
   <ItemGroup>
-    <PackageVersion Include="CsvHelper" Version="33.1.0" />
+    <PackageVersion Include="CsvHelper" Version="34.1.0" />
     <PackageVersion Include="DeltaZulu.DurableBuffer" Version="1.0.0" />
     <PackageVersion Include="DeltaZulu.Forward" Version="0.3.1" />
-    <PackageVersion Include="DeltaZulu.LocalStream" Version="1.0.0" />
+    <PackageVersion Include="DeltaZulu.LocalStream" Version="1.1.0" />
     <PackageVersion Include="DeltaZulu.Parse" Version="0.1.1" />
     <!-- Temporary consumer pin: published Forward 0.3.1 still resolves vulnerable MessagePack 3.1.8. Remove after adopting a qualified patched Forward release. -->
     <PackageVersion Include="MessagePack" Version="3.1.12" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.11" />
-    <PackageVersion Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.5" />
+    <PackageVersion Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="4.0.2" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.11" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.Systemd" Version="10.0.11" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.11" />
@@ -22,7 +22,7 @@
     <PackageVersion Include="System.Management" Version="10.0.11" />
     <PackageVersion Include="System.Reactive" Version="7.0.0" />
     <PackageVersion Include="System.Runtime.Caching" Version="10.0.11" />
-    <PackageVersion Include="Terminal.Gui" Version="2.4.18-develop.4" />
+    <PackageVersion Include="Terminal.Gui" Version="2.6.0" />
     <PackageVersion Include="Terminal.Gui.Editor" Version="2.5.8-develop.1" />
     <PackageVersion Include="Tx.Windows" Version="3.0.6" />
     <PackageVersion Include="Tx.Windows.Logs" Version="3.0.3" />
