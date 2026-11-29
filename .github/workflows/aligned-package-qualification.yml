@@ -1,4 +1,4 @@
-name: Aligned published package lock capture
+name: Aligned published package qualification
 on:
   push:
     branches: [build/adopt-aligned-kusto]
@@ -6,8 +6,12 @@ permissions:
   contents: read
   packages: read
 jobs:
-  capture:
-    runs-on: ubuntu-latest
+  qualify:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -23,10 +27,10 @@ jobs:
         run: |
           set -euo pipefail
           export NUGET_PACKAGES="$RUNNER_TEMP/qualified-feed-cache"
-          dotnet restore DeltaZulu.Agent.slnx --force-evaluate -p:RestoreLockedMode=false
-          printf '%s  %s\n' dd5c4b69554c1e6900124cc9b149ee837592ed053736f701ba7d0e4c923b1002 "$NUGET_PACKAGES/deltazulu.kql/2.0.0/deltazulu.kql.2.0.0.nupkg" | sha256sum -c -
-          printf '%s  %s\n' aae7de73bf205160776de54d321daa01e015f74335c956dffd80dad9a73fa28d "$NUGET_PACKAGES/deltazulu.rx.kql/1.0.0/deltazulu.rx.kql.1.0.0.nupkg" | sha256sum -c -
-          while IFS= read -r path; do printf 'LOCKFILE %s %s\n' "$path" "$(base64 -w0 "$path")"; done < <(git diff --name-only -- ':(glob)**/packages.lock.json')
+          dotnet restore DeltaZulu.Agent.slnx --locked-mode
+          printf '%s  %s\n' dd5c4b69554c1e6900124cc9b149ee837592ed053736f701ba7d0e4c923b1002 "$NUGET_PACKAGES/deltazulu.kql/2.0.0/deltazulu.kql.2.0.0.nupkg" | shasum -a 256 -c -
+          printf '%s  %s\n' aae7de73bf205160776de54d321daa01e015f74335c956dffd80dad9a73fa28d "$NUGET_PACKAGES/deltazulu.rx.kql/1.0.0/deltazulu.rx.kql.1.0.0.nupkg" | shasum -a 256 -c -
+          test -z "$(git status --porcelain --untracked-files=all -- ':(glob)**/packages.lock.json')"
           dotnet restore DeltaZulu.Agent.slnx --locked-mode
           dotnet build DeltaZulu.Agent.slnx -c Release --no-restore
           dotnet test DeltaZulu.Agent.slnx -c Release --no-build --no-restore

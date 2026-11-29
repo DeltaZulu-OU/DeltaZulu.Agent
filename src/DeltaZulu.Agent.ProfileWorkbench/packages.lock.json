@@ -194,8 +194,8 @@
           "DeltaZulu.DurableBuffer": "[1.0.0, )",
           "DeltaZulu.LocalStream": "[1.1.0, )",
           "DeltaZulu.Pipeline": "[1.0.0, )",
-          "Microsoft.Azure.Kusto.Language": "[9.2.0, 9.2.0]",
-          "Microsoft.Rx.Kql": "[3.5.3, )",
+          "DeltaZulu.Rx.Kql": "[1.0.0, 1.0.0]",
+          "Microsoft.Azure.Kusto.Language": "[12.4.1, 12.4.1]",
           "Newtonsoft.Json": "[13.0.4, )",
           "System.Reactive": "[7.0.0, )",
           "System.Runtime.Caching": "[11.0.0, )"
@@ -248,6 +248,18 @@
         "resolved": "0.1.1",
         "contentHash": "3gGYQYV8A1d2RVVYrXnt5EM8Pn21auuHDeMySZTh58uiasDqO1VSkcT2z0WN+hV0EQRoM26tT2HSsBl9CvQ3vw=="
       },
+      "DeltaZulu.Rx.Kql": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.0, 1.0.0]",
+        "resolved": "1.0.0",
+        "contentHash": "ltySE0hJ6rHASmWRDgWFq4vVaj7BKQnfDpSPhwDe9M0hNZ9SLuBgJzsXTihOacFJz8wCkXoAwu8axKnjtuU11A==",
+        "dependencies": {
+          "Microsoft.Azure.Kusto.Language": "[12.4.1]",
+          "Newtonsoft.Json": "13.0.4",
+          "System.Data.HashFunction.xxHash": "2.0.0",
+          "System.Reactive": "7.0.0"
+        }
+      },
       "MessagePack": {
         "type": "CentralTransitive",
         "requested": "[3.1.12, )",
@@ -261,9 +273,9 @@
       },
       "Microsoft.Azure.Kusto.Language": {
         "type": "CentralTransitive",
-        "requested": "[9.2.0, 9.2.0]",
-        "resolved": "9.2.0",
-        "contentHash": "DwO0Zo97N5J0P2Pom7KWj7LAEtstkX9PEmcdQgyLSvgxFAmn/SPyRTkxxpmMGgOfge7uLKcTqlA1TwC4rHWjcg=="
+        "requested": "[12.4.1, 12.4.1]",
+        "resolved": "12.4.1",
+        "contentHash": "dGBoTUv6G3060cLgWQwqHeKr5afhgXV+cMp0s8hBI8VHXt1EUgP9AqXgbJtnJFH8dmKUppX1YSzJpm5gFUQgVw=="
       },
       "Microsoft.Diagnostics.Tracing.TraceEvent": {
         "type": "CentralTransitive",
@@ -282,19 +294,6 @@
         "contentHash": "Ljd0Uxoq5XpScD2Bg0nM/r3mwx7Ao5Uq24eo2ARxbGvqJ7Zht6rt2cJtwVRH4Cv+1ZVMdXz6TB43KbpmsxRrvQ==",
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.11"
-        }
-      },
-      "Microsoft.Rx.Kql": {
-        "type": "CentralTransitive",
-        "requested": "[3.5.3, )",
-        "resolved": "3.5.3",
-        "contentHash": "zzy/xi3fZ1oD3FO/Q3b7tyvvr3/IQoRN3NDjjpxXCZ8XG3qInUrv6l9dOcQHN9iwlRQVw+behbQwnZF+bCRCRw==",
-        "dependencies": {
-          "Microsoft.Azure.Kusto.Language": "9.2.0",
-          "Newtonsoft.Json": "10.0.3",
-          "System.Data.HashFunction.xxHash": "2.0.0",
-          "System.Reactive.Linq": "4.0.0",
-          "System.Runtime.Caching": "4.7.0"
         }
       },
       "Newtonsoft.Json": {
@@ -549,8 +548,8 @@
           "DeltaZulu.DurableBuffer": "[1.0.0, )",
           "DeltaZulu.LocalStream": "[1.1.0, )",
           "DeltaZulu.Pipeline": "[1.0.0, )",
-          "Microsoft.Azure.Kusto.Language": "[9.2.0, 9.2.0]",
-          "Microsoft.Rx.Kql": "[3.5.3, )",
+          "DeltaZulu.Rx.Kql": "[1.0.0, 1.0.0]",
+          "Microsoft.Azure.Kusto.Language": "[12.4.1, 12.4.1]",
           "Newtonsoft.Json": "[13.0.4, )",
           "System.Management": "[11.0.0, )",
           "System.Reactive": "[7.0.0, )",
@@ -604,6 +603,18 @@
         "resolved": "0.1.1",
         "contentHash": "3gGYQYV8A1d2RVVYrXnt5EM8Pn21auuHDeMySZTh58uiasDqO1VSkcT2z0WN+hV0EQRoM26tT2HSsBl9CvQ3vw=="
       },
+      "DeltaZulu.Rx.Kql": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.0, 1.0.0]",
+        "resolved": "1.0.0",
+        "contentHash": "ltySE0hJ6rHASmWRDgWFq4vVaj7BKQnfDpSPhwDe9M0hNZ9SLuBgJzsXTihOacFJz8wCkXoAwu8axKnjtuU11A==",
+        "dependencies": {
+          "Microsoft.Azure.Kusto.Language": "[12.4.1]",
+          "Newtonsoft.Json": "13.0.4",
+          "System.Data.HashFunction.xxHash": "2.0.0",
+          "System.Reactive": "7.0.0"
+        }
+      },
       "MessagePack": {
         "type": "CentralTransitive",
         "requested": "[3.1.12, )",
@@ -617,9 +628,9 @@
       },
       "Microsoft.Azure.Kusto.Language": {
         "type": "CentralTransitive",
-        "requested": "[9.2.0, 9.2.0]",
-        "resolved": "9.2.0",
-        "contentHash": "DwO0Zo97N5J0P2Pom7KWj7LAEtstkX9PEmcdQgyLSvgxFAmn/SPyRTkxxpmMGgOfge7uLKcTqlA1TwC4rHWjcg=="
+        "requested": "[12.4.1, 12.4.1]",
+        "resolved": "12.4.1",
+        "contentHash": "dGBoTUv6G3060cLgWQwqHeKr5afhgXV+cMp0s8hBI8VHXt1EUgP9AqXgbJtnJFH8dmKUppX1YSzJpm5gFUQgVw=="
       },
       "Microsoft.Diagnostics.Tracing.TraceEvent": {
         "type": "CentralTransitive",
@@ -638,19 +649,6 @@
         "contentHash": "Ljd0Uxoq5XpScD2Bg0nM/r3mwx7Ao5Uq24eo2ARxbGvqJ7Zht6rt2cJtwVRH4Cv+1ZVMdXz6TB43KbpmsxRrvQ==",
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.11"
-        }
-      },
-      "Microsoft.Rx.Kql": {
-        "type": "CentralTransitive",
-        "requested": "[3.5.3, )",
-        "resolved": "3.5.3",
-        "contentHash": "zzy/xi3fZ1oD3FO/Q3b7tyvvr3/IQoRN3NDjjpxXCZ8XG3qInUrv6l9dOcQHN9iwlRQVw+behbQwnZF+bCRCRw==",
-        "dependencies": {
-          "Microsoft.Azure.Kusto.Language": "9.2.0",
-          "Newtonsoft.Json": "10.0.3",
-          "System.Data.HashFunction.xxHash": "2.0.0",
-          "System.Reactive.Linq": "4.0.0",
-          "System.Runtime.Caching": "4.7.0"
         }
       },
       "Newtonsoft.Json": {
