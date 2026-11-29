@@ -1,5 +1,6 @@
 <Project>
   <ItemGroup>
+    <PackageVersion Include="DeltaZulu.Kql" Version="[2.0.0]" />
     <PackageVersion Include="CsvHelper" Version="33.1.0" />
     <PackageVersion Include="DeltaZulu.DurableBuffer" Version="1.0.0" />
     <PackageVersion Include="DeltaZulu.Forward" Version="0.3.1" />
@@ -13,9 +14,9 @@
     <PackageVersion Include="Microsoft.Extensions.Hosting.Systemd" Version="11.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="11.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.0" />
-    <!-- CON-0006: preserve the Rx.Kql runtime version until separately qualified modernisation. -->
-    <PackageVersion Include="Microsoft.Azure.Kusto.Language" Version="[9.2.0]" />
-    <PackageVersion Include="Microsoft.Rx.Kql" Version="3.5.3" />
+    <!-- CON-0006: align Kusto assembly identity with the maintained Rx.Kql and Platform. -->
+    <PackageVersion Include="Microsoft.Azure.Kusto.Language" Version="[12.4.1]" />
+    <PackageVersion Include="DeltaZulu.Rx.Kql" Version="[1.0.0]" />
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageVersion Include="Polly.Core" Version="8.9.1" />
     <PackageVersion Include="System.Diagnostics.EventLog" Version="11.0.0" />

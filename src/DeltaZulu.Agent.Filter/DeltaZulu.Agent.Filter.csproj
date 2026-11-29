@@ -15,7 +15,7 @@
     <PackageReference Include="DeltaZulu.LocalStream" />
     <PackageReference Include="Newtonsoft.Json" />
     <PackageReference Include="System.Reactive" />
-    <PackageReference Include="Microsoft.Rx.Kql" />
+    <PackageReference Include="DeltaZulu.Rx.Kql" />
     <PackageReference Include="Microsoft.Azure.Kusto.Language" />
     <PackageReference Include="System.Runtime.Caching" />
     <ProjectReference Include="..\DeltaZulu.Pipeline\DeltaZulu.Pipeline.csproj" />
