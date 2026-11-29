@@ -73,11 +73,6 @@
         "resolved": "3.1.12",
         "contentHash": "iNSNatPh6bafRUbkQKlClExjpPpd8hiZgfZsodGf7bheIlkizGbMzsJ2mPui8jOHRe4Ky9eg5ou/fFzI7CT3fg=="
       },
-      "Microsoft.Azure.Kusto.Language": {
-        "type": "Transitive",
-        "resolved": "9.2.0",
-        "contentHash": "DwO0Zo97N5J0P2Pom7KWj7LAEtstkX9PEmcdQgyLSvgxFAmn/SPyRTkxxpmMGgOfge7uLKcTqlA1TwC4rHWjcg=="
-      },
       "Microsoft.Diagnostics.NETCore.Client": {
         "type": "Transitive",
         "resolved": "0.2.510501",
@@ -232,6 +227,7 @@
           "DeltaZulu.DurableBuffer": "[1.0.0, )",
           "DeltaZulu.LocalStream": "[1.0.0, )",
           "DeltaZulu.Pipeline": "[1.0.0, )",
+          "Microsoft.Azure.Kusto.Language": "[9.2.0, 9.2.0]",
           "Microsoft.Rx.Kql": "[3.5.3, )",
           "Newtonsoft.Json": "[13.0.4, )",
           "System.Reactive": "[7.0.0, )",
@@ -295,6 +291,12 @@
           "MessagePackAnalyzer": "3.1.12",
           "Microsoft.NET.StringTools": "17.11.4"
         }
+      },
+      "Microsoft.Azure.Kusto.Language": {
+        "type": "CentralTransitive",
+        "requested": "[9.2.0, 9.2.0]",
+        "resolved": "9.2.0",
+        "contentHash": "DwO0Zo97N5J0P2Pom7KWj7LAEtstkX9PEmcdQgyLSvgxFAmn/SPyRTkxxpmMGgOfge7uLKcTqlA1TwC4rHWjcg=="
       },
       "Microsoft.Diagnostics.Tracing.TraceEvent": {
         "type": "CentralTransitive",
@@ -459,11 +461,6 @@
         "resolved": "3.1.12",
         "contentHash": "iNSNatPh6bafRUbkQKlClExjpPpd8hiZgfZsodGf7bheIlkizGbMzsJ2mPui8jOHRe4Ky9eg5ou/fFzI7CT3fg=="
       },
-      "Microsoft.Azure.Kusto.Language": {
-        "type": "Transitive",
-        "resolved": "9.2.0",
-        "contentHash": "DwO0Zo97N5J0P2Pom7KWj7LAEtstkX9PEmcdQgyLSvgxFAmn/SPyRTkxxpmMGgOfge7uLKcTqlA1TwC4rHWjcg=="
-      },
       "Microsoft.Diagnostics.NETCore.Client": {
         "type": "Transitive",
         "resolved": "0.2.510501",
@@ -618,6 +615,7 @@
           "DeltaZulu.DurableBuffer": "[1.0.0, )",
           "DeltaZulu.LocalStream": "[1.0.0, )",
           "DeltaZulu.Pipeline": "[1.0.0, )",
+          "Microsoft.Azure.Kusto.Language": "[9.2.0, 9.2.0]",
           "Microsoft.Rx.Kql": "[3.5.3, )",
           "Newtonsoft.Json": "[13.0.4, )",
           "System.Management": "[10.0.11, )",
@@ -682,6 +680,12 @@
           "MessagePackAnalyzer": "3.1.12",
           "Microsoft.NET.StringTools": "17.11.4"
         }
+      },
+      "Microsoft.Azure.Kusto.Language": {
+        "type": "CentralTransitive",
+        "requested": "[9.2.0, 9.2.0]",
+        "resolved": "9.2.0",
+        "contentHash": "DwO0Zo97N5J0P2Pom7KWj7LAEtstkX9PEmcdQgyLSvgxFAmn/SPyRTkxxpmMGgOfge7uLKcTqlA1TwC4rHWjcg=="
       },
       "Microsoft.Diagnostics.Tracing.TraceEvent": {
         "type": "CentralTransitive",
