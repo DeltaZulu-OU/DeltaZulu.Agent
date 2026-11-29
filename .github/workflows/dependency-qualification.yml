@@ -28,10 +28,14 @@ jobs:
           dotnet restore DeltaZulu.Agent.slnx --force-evaluate -p:RestoreLockedMode=false
           dotnet restore DeltaZulu.Agent.slnx --locked-mode
           find src tests -name packages.lock.json -print
-          dotnet package list --vulnerable --include-transitive --no-restore
-          dotnet package list --outdated --include-transitive --no-restore
           dotnet build DeltaZulu.Agent.slnx -c Release --no-restore
           dotnet test DeltaZulu.Agent.slnx -c Release --no-build --no-restore
+      - name: Audit resolved dependency graph
+        if: always()
+        shell: bash
+        env:
+          NuGetPackageSourceCredentials_deltazulu-github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
+        run: dotnet package list --vulnerable --include-transitive --no-restore
       - uses: actions/upload-artifact@v7
         if: always()
         with:
