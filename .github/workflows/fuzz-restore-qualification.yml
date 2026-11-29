@@ -1,0 +1,111 @@
+name: Fuzz container restore qualification
+on:
+  push:
+    branches: [fix/fuzz-container-restore]
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: true
+  AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES: 1
+  AFL_SKIP_BIN_CHECK: 1
+  AFL_SKIP_CPUFREQ: 1
+
+jobs:
+  fuzz:
+    name: ${{ matrix.name }} fuzz smoke test
+    runs-on: ubuntu-latest
+    container:
+      image: aflplusplus/aflplusplus:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Auditd
+            seeds: tests/DeltaZulu.Agent.FuzzTests/seeds/auditd
+          - name: Forward
+            seeds: tests/DeltaZulu.Agent.FuzzTests/seeds/forward
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restore fuzz projects
+        shell: bash
+        env:
+          GH_PACKAGES_USER: ${{ github.actor }}
+          GH_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          config="$(mktemp "$RUNNER_TEMP/fuzz-nuget.XXXXXX.config")"
+          trap 'rm -f "$config"' EXIT
+          cp NuGet.config "$config"
+          dotnet nuget update source deltazulu-github --username "$GH_PACKAGES_USER" --password "$GH_PACKAGES_TOKEN" --store-password-in-clear-text --configfile "$config"
+          dotnet restore tests/DeltaZulu.Agent.FuzzTests/DeltaZulu.Agent.FuzzTests.csproj --locked-mode --configfile "$config"
+          dotnet restore tests/DeltaZulu.Agent.FuzzHarness/DeltaZulu.Agent.FuzzHarness.csproj --locked-mode --configfile "$config"
+          test -z "$(git status --porcelain --untracked-files=all -- ':(glob)**/packages.lock.json')"
+
+      - name: Generate Forward seed corpus
+        if: matrix.name == 'Forward'
+        run: |
+          seed="$PWD/${{ matrix.seeds }}/valid-batch.bin"
+          DELTAZULU_FUZZ_SEED_PATH="$seed" \
+            dotnet test tests/DeltaZulu.Agent.FuzzTests/DeltaZulu.Agent.FuzzTests.csproj \
+            --configuration Release --no-restore \
+            --filter FullyQualifiedName=DeltaZulu.Agent.FuzzTests.ParserFuzzTests.GenerateForwardSeedCorpus
+          test -s "$seed"
+
+      - name: Publish fuzz harness
+        run: |
+          dotnet publish tests/DeltaZulu.Agent.FuzzHarness/DeltaZulu.Agent.FuzzHarness.csproj \
+            --configuration Release --no-restore --output ./publish
+
+      - name: Install SharpFuzz command line
+        run: |
+          dotnet tool install --global SharpFuzz.CommandLine --version 2.3.0
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Instrument fuzz target
+        run: |
+          # SharpFuzz's own fuzz.ps1 excludes the fuzzing project assembly and
+          # instruments its dependencies. Instrumenting this harness would add trace
+          # callbacks before Fuzzer.Run has initialized the shared-memory trace map.
+          sharpfuzz ./publish/DeltaZulu.Pipeline.dll
+          if [ "${{ matrix.name }}" = "Forward" ]; then
+            sharpfuzz ./publish/DeltaZulu.Forward.dll
+          fi
+
+      - name: Verify instrumented target startup
+        run: |
+          seed="$(find "${{ matrix.seeds }}" -maxdepth 1 -type f -print -quit)"
+          test -n "$seed"
+          dotnet ./publish/DeltaZulu.Agent.FuzzHarness.dll ${{ matrix.name }} < "$seed"
+
+      - name: Run AFL++ smoke test
+        run: |
+          afl-fuzz -i ${{ matrix.seeds }} -o ./findings -V 60 -m none -t 10000 -- \
+          dotnet ./publish/DeltaZulu.Agent.FuzzHarness.dll ${{ matrix.name }}
+
+      - name: Upload crash findings
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashes-${{ matrix.name }}
+          path: ./findings/default/crashes/
+          if-no-files-found: ignore

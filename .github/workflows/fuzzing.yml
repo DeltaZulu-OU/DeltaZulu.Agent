@@ -71,11 +71,19 @@ jobs:
           global-json-file: global.json
 
       - name: Restore fuzz projects
+        shell: bash
         env:
-          NuGetPackageSourceCredentials_deltazulu-github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
+          GH_PACKAGES_USER: ${{ github.actor }}
+          GH_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          dotnet restore tests/DeltaZulu.Agent.FuzzTests/DeltaZulu.Agent.FuzzTests.csproj --locked-mode
-          dotnet restore tests/DeltaZulu.Agent.FuzzHarness/DeltaZulu.Agent.FuzzHarness.csproj --locked-mode
+          set -euo pipefail
+          umask 077
+          config="$(mktemp "$RUNNER_TEMP/fuzz-nuget.XXXXXX.config")"
+          trap 'rm -f "$config"' EXIT
+          cp NuGet.config "$config"
+          dotnet nuget update source deltazulu-github --username "$GH_PACKAGES_USER" --password "$GH_PACKAGES_TOKEN" --store-password-in-clear-text --configfile "$config"
+          dotnet restore tests/DeltaZulu.Agent.FuzzTests/DeltaZulu.Agent.FuzzTests.csproj --locked-mode --configfile "$config"
+          dotnet restore tests/DeltaZulu.Agent.FuzzHarness/DeltaZulu.Agent.FuzzHarness.csproj --locked-mode --configfile "$config"
           test -z "$(git status --porcelain --untracked-files=all -- ':(glob)**/packages.lock.json')"
 
       - name: Generate Forward seed corpus
