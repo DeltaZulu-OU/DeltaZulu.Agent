@@ -46,3 +46,113 @@ jobs:
             src/**/packages.lock.json
             tests/**/packages.lock.json
           if-no-files-found: error
+
+  pack-kql:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: DeltaZulu-OU/DeltaZulu.Kql
+          ref: 08df1527d79af68fe774e4bec81971b33d0859a1
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Pack pinned Kql source
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet restore src/DeltaZulu.Kql/DeltaZulu.Kql.csproj --locked-mode
+          dotnet build src/DeltaZulu.Kql/DeltaZulu.Kql.csproj -c Release --no-restore
+          dotnet pack src/DeltaZulu.Kql/DeltaZulu.Kql.csproj -c Release --no-build --no-restore -o artifacts
+          git diff --exit-code -- '**/packages.lock.json'
+          sha256sum artifacts/*.nupkg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kql-candidate
+          path: artifacts/DeltaZulu.Kql.1.1.0.nupkg
+          if-no-files-found: error
+  packed-consumer:
+    needs: [qualify, pack-kql]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@v7
+        with:
+          name: kql-candidate
+          path: ${{ runner.temp }}/kql-candidate
+      - name: Qualify packed scalar library inside actual product test graph
+        shell: bash
+        env:
+          NuGetPackageSourceCredentials_deltazulu-github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
+        run: |
+          set -euo pipefail
+          sha256sum "$RUNNER_TEMP/kql-candidate/DeltaZulu.Kql.1.1.0.nupkg"
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          p = pathlib.Path("NuGet.config")
+          doc = ET.parse(p)
+          ET.SubElement(doc.getroot().find("packageSources"), "add", key="candidate-kql", value=os.path.join(os.environ["RUNNER_TEMP"], "kql-candidate"))
+          mapping = ET.SubElement(doc.getroot().find("packageSourceMapping"), "packageSource", key="candidate-kql")
+          ET.SubElement(mapping, "package", pattern="DeltaZulu.Kql")
+          doc.write(p, encoding="utf-8", xml_declaration=True)
+          p = pathlib.Path("Directory.Packages.props")
+          doc = ET.parse(p)
+          ET.SubElement(doc.getroot().find("ItemGroup"), "PackageVersion", Include="DeltaZulu.Kql", Version="[1.1.0]")
+          doc.write(p, encoding="utf-8")
+          p = pathlib.Path("tests/DeltaZulu.Agent.Tests/DeltaZulu.Agent.Tests.csproj")
+          doc = ET.parse(p)
+          ET.SubElement(doc.getroot().find("ItemGroup"), "PackageReference", Include="DeltaZulu.Kql")
+          doc.write(p, encoding="utf-8")
+          PY
+          cat > tests/DeltaZulu.Agent.Tests/KqlPackedConsumerCompatibilityTests.cs <<'EOF'
+          using System;
+          using System.Reflection;
+          using System.Linq;
+          using DeltaZulu.Kql;
+          using Kusto.Language.Symbols;
+          using Microsoft.VisualStudio.TestTools.UnitTesting;
+          [TestClass]
+          public sealed class KqlPackedConsumerCompatibilityTests
+          {
+              [TestMethod]
+              public void PackedScalarContractCoexistsWithProductRuntime()
+              {
+                  var host = Assembly.Load("Microsoft.Rx.Kql");
+                  Console.WriteLine(host.FullName);
+                  Console.WriteLine(typeof(KqlTypes).Assembly.FullName);
+                  Console.WriteLine(typeof(ScalarSymbol).Assembly.FullName);
+                  Assert.AreEqual(new Version("9.2.0.0"), typeof(ScalarSymbol).Assembly.GetName().Version);
+                  Assert.AreEqual(new Version("1.1.0.0"), typeof(KqlTypes).Assembly.GetName().Version);
+                  Assert.AreEqual(10, KqlTypes.All.Count);
+                  Assert.AreSame(ScalarTypes.Long, KqlTypes.FromName("long"));
+                  Assert.AreEqual(typeof(long), KqlTypes.ClrCarrier(ScalarTypes.Long));
+                  Assert.IsTrue(KqlTypes.TryNormalize(42, ScalarTypes.Long, out var value, out var reason));
+                  Assert.AreEqual(KqlLossReason.None, reason);
+                  Assert.AreEqual(42L, (long)value.Value!);
+                  Assert.IsTrue(KqlValue.Null(ScalarTypes.Long).IsNull);
+                  Assert.IsNull(KqlTypes.FromName("single"));
+              }
+          }
+          EOF
+          dotnet restore tests/DeltaZulu.Agent.Tests/DeltaZulu.Agent.Tests.csproj --force-evaluate -p:RestoreLockedMode=false --packages "$RUNNER_TEMP/consumer-packages"
+          cmp "$RUNNER_TEMP/kql-candidate/DeltaZulu.Kql.1.1.0.nupkg" "$RUNNER_TEMP/consumer-packages/deltazulu.kql/1.1.0/deltazulu.kql.1.1.0.nupkg"
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          for p in subprocess.check_output(["git","ls-files","*packages.lock.json"], text=True).splitlines():
+              old = json.loads(subprocess.check_output(["git","show",f"HEAD:{p}"], text=True))["dependencies"]
+              new = json.loads(pathlib.Path(p).read_text(encoding="utf-8-sig"))["dependencies"]
+              for target, deps in old.items():
+                  for name, dep in deps.items():
+                      if "resolved" in dep:
+                          actual = new[target][name]
+                          assert (dep["resolved"],dep.get("contentHash")) == (actual["resolved"],actual.get("contentHash")), (p,target,name)
+          print("Existing resolved package versions and content hashes unchanged.")
+          PY
+          dotnet test tests/DeltaZulu.Agent.Tests/DeltaZulu.Agent.Tests.csproj -c Release --no-restore --logger "console;verbosity=normal"
