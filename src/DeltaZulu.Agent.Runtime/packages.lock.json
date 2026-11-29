@@ -167,7 +167,7 @@
           "MessagePack": "[3.1.12, )",
           "Microsoft.Diagnostics.Tracing.TraceEvent": "[3.2.5, )",
           "Newtonsoft.Json": "[13.0.4, )",
-          "Polly.Core": "[8.7.0, )",
+          "Polly.Core": "[8.9.1, )",
           "System.Diagnostics.EventLog": "[10.0.11, )",
           "System.Management": "[10.0.11, )",
           "System.Reactive": "[7.0.0, )",
@@ -238,9 +238,9 @@
       },
       "Polly.Core": {
         "type": "CentralTransitive",
-        "requested": "[8.7.0, )",
-        "resolved": "8.7.0",
-        "contentHash": "BS2t+nsBer16PIebCEPNBK5fgMisADQyRCd7K+BgkMWpFmSaiYE+rVVNpFhGRqUkJmNSLmw0uCNzHHWfgml28Q=="
+        "requested": "[8.9.1, )",
+        "resolved": "8.9.1",
+        "contentHash": "L0vfggkkI2nDAW9lCFYSqX9g/+3TkVXhAq+sh6owBq656X9XW0kE2NG+dPYGNQGeK66HS1rKHRPWMm1bMv91kw=="
       },
       "System.Diagnostics.EventLog": {
         "type": "CentralTransitive",
