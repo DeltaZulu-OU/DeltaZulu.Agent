@@ -7,21 +7,21 @@
     <PackageVersion Include="DeltaZulu.Parse" Version="0.1.1" />
     <!-- Temporary consumer pin: published Forward 0.3.1 still resolves vulnerable MessagePack 3.1.8. Remove after adopting a qualified patched Forward release. -->
     <PackageVersion Include="MessagePack" Version="3.1.12" />
-    <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.11" />
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.0" />
     <PackageVersion Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="4.0.2" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.11" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting.Systemd" Version="10.0.11" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.11" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.9" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.Systemd" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.0" />
     <!-- CON-0006: preserve the Rx.Kql runtime version until separately qualified modernisation. -->
     <PackageVersion Include="Microsoft.Azure.Kusto.Language" Version="[9.2.0]" />
     <PackageVersion Include="Microsoft.Rx.Kql" Version="3.5.3" />
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageVersion Include="Polly.Core" Version="8.9.1" />
-    <PackageVersion Include="System.Diagnostics.EventLog" Version="10.0.11" />
-    <PackageVersion Include="System.Management" Version="10.0.11" />
+    <PackageVersion Include="System.Diagnostics.EventLog" Version="11.0.0" />
+    <PackageVersion Include="System.Management" Version="11.0.0" />
     <PackageVersion Include="System.Reactive" Version="7.0.0" />
-    <PackageVersion Include="System.Runtime.Caching" Version="10.0.11" />
+    <PackageVersion Include="System.Runtime.Caching" Version="11.0.0" />
     <PackageVersion Include="Terminal.Gui" Version="2.6.0" />
     <PackageVersion Include="Terminal.Gui.Editor" Version="2.5.8-develop.1" />
     <PackageVersion Include="Tx.Windows" Version="3.0.6" />
