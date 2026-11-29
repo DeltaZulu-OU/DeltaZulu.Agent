@@ -16,6 +16,7 @@
         <PackageReference Include="CsvHelper" />
         <PackageReference Include="DeltaZulu.DurableBuffer" />
         <PackageReference Include="DeltaZulu.Forward" />
+        <PackageReference Include="MessagePack" />
         <PackageReference Include="DeltaZulu.LocalStream" />
         <PackageReference Include="DeltaZulu.Parse" />
         <PackageReference Include="Polly.Core" />
