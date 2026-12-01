@@ -54,7 +54,7 @@ public sealed record ResourceOutputRecord
         ResourceMetadata? sourceMetadata,
         SourceEvent? sourceEvent = null)
     {
-        var eventFields = new Dictionary<string, object?>(projectedFields.Count, StringComparer.OrdinalIgnoreCase);
+        var eventFields = new Dictionary<string, object?>(projectedFields.Count, StringComparer.Ordinal);
         var metadata = new Dictionary<string, object?>(12, StringComparer.OrdinalIgnoreCase) {
             ["schemaVersion"] = 1,
             ["profileId"] = profileId,

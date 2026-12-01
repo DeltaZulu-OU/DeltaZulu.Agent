@@ -264,6 +264,23 @@ public sealed class KqlTests
         Assert.AreEqual("/usr/bin/curl -s https://example.com", rows[0].Event["full_cli"]);
     }
 
+    [TestMethod]
+    public void QueryFieldBoundaries_PreserveCaseDistinctFields()
+    {
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["a"] = 1, ["A"] = 2L
+        });
+        var row = DictionaryCoercion.ToKqlDictionary(source.ToKqlRow());
+        Assert.AreEqual(1, row["a"]);
+        Assert.AreEqual(2L, row["A"]);
+        var projected = ResourceOutputRecord.FromKqlProjection(
+            new Dictionary<string, object?> { ["a"] = row["a"], ["A"] = row["A"] },
+            "test", "1", source.Metadata, source);
+        Assert.HasCount(2, projected.Event);
+        Assert.AreEqual(1, projected.Event["a"]);
+        Assert.AreEqual(2L, projected.Event["A"]);
+    }
+
     private static ResourceProfile CreatePassThroughProfile() => new() {
         SchemaVersion = 1,
         Id = "test.pass-through",

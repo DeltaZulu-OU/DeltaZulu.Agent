@@ -564,7 +564,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
     {
         try
         {
-            var projected = kqlOutput.Output.ToDictionary(k => k.Key, v => (object?)v.Value, StringComparer.OrdinalIgnoreCase);
+            var projected = kqlOutput.Output.ToDictionary(k => k.Key, v => (object?)v.Value, StringComparer.Ordinal);
             var record = ResourceOutputRecord.FromKqlProjection(projected, profile.Id, profile.Version, sourceEvent?.Metadata, sourceEvent);
             output.OnNext(record);
         }

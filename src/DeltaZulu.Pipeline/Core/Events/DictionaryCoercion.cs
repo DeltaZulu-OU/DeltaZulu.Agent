@@ -36,7 +36,7 @@ public static class DictionaryCoercion
 
     public static IDictionary<string, object> ToKqlDictionary(IDictionary<string, object?> source)
     {
-        var result = new Dictionary<string, object>(source.Count, StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, object>(source.Count, StringComparer.Ordinal);
         foreach (var field in source)
         {
             if (field.Value is not null)
