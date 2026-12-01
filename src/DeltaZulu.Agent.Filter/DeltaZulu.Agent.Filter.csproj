@@ -16,9 +16,11 @@
     <PackageReference Include="Newtonsoft.Json" />
     <PackageReference Include="System.Reactive" />
     <PackageReference Include="DeltaZulu.Rx.Kql" />
+    <PackageReference Include="DeltaZulu.Kql" />
     <PackageReference Include="Microsoft.Azure.Kusto.Language" />
     <PackageReference Include="System.Runtime.Caching" />
     <ProjectReference Include="..\DeltaZulu.Pipeline\DeltaZulu.Pipeline.csproj" />
+    <ProjectReference Include="..\DeltaZulu.Agent.SchemaMetadata\DeltaZulu.Agent.SchemaMetadata.csproj" />
   </ItemGroup>
   <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
     <PackageReference Include="System.Management" />
