@@ -83,7 +83,7 @@ public sealed class ForwarderTransport : IDeliveryTransport, IAsyncDisposable, I
                 var session = await GetOrOpenSessionAsync(cancellationToken).ConfigureAwait(false);
                 var normalized = ForwardFieldValueNormalizer.Normalize(batch);
                 var payload = ForwardLogBatchCodec.Encode(normalized);
-                await session.SendTypedBatchAsync(payload, cancellationToken).ConfigureAwait(false);
+                await session.SendTypedBatchAsync(batch.BatchId, payload, cancellationToken).ConfigureAwait(false);
 
                 return new DeliveryAck {
                     BatchId = batch.BatchId,

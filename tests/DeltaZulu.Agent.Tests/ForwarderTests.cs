@@ -655,6 +655,7 @@ public sealed class ForwarderTests
         var receivedBatch = await server.GetSyslogBatchAsync(timeout.Token);
         Assert.IsNotNull(receivedBatch);
         Assert.AreEqual(batchId, receivedBatch.BatchId);
+        Assert.AreEqual(batchId, server.ReceivedEnvelopeBatchId);
         Assert.HasCount(1, receivedBatch.Records);
         Assert.AreEqual("42", receivedBatch.Records[0].RecordId);
     }
@@ -866,6 +867,7 @@ public sealed class ForwarderTests
         }
 
         public int Port { get; }
+        public Guid ReceivedEnvelopeBatchId { get; private set; }
 
         public static Task<FakeForwarderServer> StartAsync(bool acceptSyslog, CancellationToken cancellationToken)
         {
@@ -913,6 +915,7 @@ public sealed class ForwarderTests
                             return Task.FromResult(new ForwardAckOutcome(2, $"Unsupported batch frame type {frameType}"));
                         }
 
+                        ReceivedEnvelopeBatchId = batchId;
                         _batchSource.TrySetResult(ForwardLogBatchCodec.Decode(payload));
                         return Task.FromResult(_acceptSyslog
                             ? new ForwardAckOutcome(0, null)
