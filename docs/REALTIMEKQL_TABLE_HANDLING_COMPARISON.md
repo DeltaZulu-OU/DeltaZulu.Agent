@@ -77,7 +77,7 @@ Relevant DeltaZulu locations:
 
 DeltaZulu should introduce a unified local-resource catalog that resolves a displayed KQL table name to one resource configuration, schema, and live input. This is a DeltaZulu capability beyond KqlTools: KqlTools supplies one named observable selected by its CLI; it does not provide a persistent table catalog or multi-table query environment.
 
-A concrete alias such as `EtwTcp`, `EtwDns`, `Security`, or `SyslogSshd` is a good workbench UX when it resolves unambiguously. Passing that alias directly to Rx.Kql matches KqlTools, but it is an implementation choice rather than the requirement. Resolving the alias to the correct binding and then safely rewriting the leading source expression to the internal `Source` observable is also valid. The existing `Source` behavior must remain compatible with profile execution.
+A concrete alias such as `EtwTcp`, `EtwDns`, `Security`, or `SyslogSshd` is a good workbench UX when it resolves unambiguously. Passing that alias directly to Rx.Kql matches KqlTools, but it is an implementation choice rather than the requirement. Resolving the alias to the correct binding and then safely rewriting the leading source expression to the internal `Source` observable is also valid. The current profile and workbench execution paths must resolve consistently to the selected resource. DEC-0039 does not require support for previous development query names.
 
 This is better for DeltaZulu because it makes tables discoverable and executable in the same shape:
 
@@ -119,7 +119,7 @@ Add a small model that describes a queryable local table:
 | Field | Purpose | Example |
 | --- | --- | --- |
 | `Table` | KQL-visible table/observable name. | `EtwTcp` |
-| `Aliases` | Additional accepted names for compatibility. | `Etw`, `Source` |
+| `Aliases` | Additional unambiguous names needed by the current binding contract. | `Etw`, `Source` |
 | `SourceKind` | Resource family used by input factories. | `windows.etw`, `linux.syslog`, `linux.auditd` |
 | `Resource` | Concrete channel/session/provider/file binding. | ETW session `tcp` or provider `Microsoft-Windows-TCPIP` |
 | `Schema` | Fields shown in `schemas` and used by validators. | `WindowsEtw.Native` plus provider payload fields |
@@ -152,11 +152,11 @@ This preserves the simple KqlTools mental model while still giving DeltaZulu a p
 
 Change `ResourceKqlProfileExecutor` or add a workbench-specific executor path so a resolved table always executes against its selected binding. Passing the resolved name to `KqlNodeHub.FromFiles` makes the user-facing name match KqlTools. Retaining `Source` and rewriting only the resolved leading source expression is also acceptable, provided the schema tree, resolver, and input instance all refer to the same binding.
 
-Compatibility behavior:
+Current binding behavior:
 
-- Existing profiles can continue using `Source` through an alias or through the current rewrite path.
-- New local/workbench queries should prefer the concrete table alias.
-- Generic family tables such as `Etw` can remain aliases only when they are unambiguous for the selected resource.
+- Profile and workbench execution must resolve the same current binding correctly; an internal `Source` observable is acceptable where needed by Rx.Kql.
+- Local/workbench queries should prefer the concrete table name.
+- Generic family names such as `Etw` are aliases only when justified by the current resource semantics. Do not retain obsolete query names solely for previous development profiles (DEC-0039).
 
 ### Phase 5: Attach schema metadata to the bound rows
 
@@ -172,13 +172,13 @@ Update `dzagentctl schemas` and the TUI so each table entry answers three questi
 
 That gives DeltaZulu the same simplicity as KqlTools with a richer local resource catalog.
 
-### Phase 7: Tests and migration
+### Phase 7: Current-contract tests
 
 Add tests that lock down the new behavior:
 
 - `EtwTcp | ...` resolves to an `EtwTcp` binding and passes `EtwTcp` to Rx.Kql.
 - `EtwDns | ...` resolves independently from `EtwTcp`.
-- Existing `Source | ...` profile queries still execute.
+- Current profile queries execute against their selected resource, including any internal observable rewrite required by the current contract.
 - Unknown tables fail before source subscription.
 - `schemas` output includes table names, aliases, schema confidence, and executable/schema-only state.
 

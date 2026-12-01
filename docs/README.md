@@ -14,6 +14,8 @@ Estate-wide architectural policy, Constraints, the current target and planning a
 
 ## Local scope
 
-Local implementation references remain in this directory, including `ARCHITECTURE.md`, the Forward protocol, endpoint schema expectations and KQL/ETW comparison notes. Older Proton sink, collector and pipeline plans are historical where they conflict with DEC-0033. Do not infer implementation of the LocalStream pipeline from the central target. The controller plan and migration milestones now live in the consolidated table.
+Local implementation references remain in this directory, including `ARCHITECTURE.md`, the Forward protocol, endpoint schema expectations and KQL/ETW comparison notes. Older Proton sink, collector and pipeline plans are historical where they conflict with DEC-0033. Do not infer implementation of the LocalStream pipeline from the central target. The controller plan and direct replacement milestones now live in the consolidated table.
+
+[DEC-0039](https://github.com/DeltaZulu-OU/docs/blob/master/decisions/DEC-0039-pre-release-compatibility-policy.md) excludes backward compatibility with previous development versions. C03 requires Agent-owned tagged MessagePack V0 persistence using the Forward codec, with no legacy JSON reader, migration or downgrade path. Existing source descriptions are implementation evidence, not compatibility commitments. Current-profile execution, raw evidence, durable acknowledgement and crash recovery still require qualification.
 
 Only tested behavior is verified; a target architecture or historical report is not proof of current runtime conformance.

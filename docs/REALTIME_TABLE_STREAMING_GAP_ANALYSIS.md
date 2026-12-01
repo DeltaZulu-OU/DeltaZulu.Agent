@@ -73,12 +73,12 @@ The workbench schema tree now presents configured sources as `<table> (source: <
 
 | Area | KqlTools behavior | DeltaZulu today | Gap | Recommended DeltaZulu target |
 | --- | --- | --- | --- | --- |
-| Table identity | Input stream name is the KQL table (`EtwTcp`, `EtwDns`, file stem) for one CLI-selected stream. | Profile `input.table` is rewritten to internal `Source`; workbench/tail retain table/schema/source data only inside `BoundWorkbenchSource`. | Table identity is fragmented; arbitrary queries cannot resolve a host resource by table name alone, and Rx.Kql never sees the concrete table alias in the current executor. | Make table binding explicit. Directly passing the logical name to Rx.Kql is optional for compatibility paths, but new local-query execution should resolve to the same live resource and prefer the logical table name. |
+| Table identity | Input stream name is the KQL table (`EtwTcp`, `EtwDns`, file stem) for one CLI-selected stream. | Profile `input.table` is rewritten to internal `Source`; workbench/tail retain table/schema/source data only inside `BoundWorkbenchSource`. | Table identity is fragmented; arbitrary queries cannot resolve a host resource by table name alone, and Rx.Kql never sees the concrete table alias in the current executor. | Make table binding explicit. Directly passing the logical name to Rx.Kql is an implementation choice; current local-query and profile execution must resolve to the same live resource and prefer the concrete logical name. |
 | Resource discovery | CLI command selects exactly one input resource. | Profiles and `--tail` can bind inputs through `WorkbenchSourceRegistry`, including platform-gated Windows adapters and Linux/local file adapters, but there is no single executable resource catalog. | Schema display, source binding, and execution are closer in the workbench than before, but still not unified around a reusable catalog. | Add a local resource catalog that emits executable and schema-only `TableBinding` entries. |
 | Real-time table gathering | Event components expose live observables directly to KQL. | `ISourceInput` exposes live observables, but binding is profile/workbench-specific. | The runtime can gather streams, but not yet as first-class named tables independent of profiles. | Promote `BoundWorkbenchSource` into a general `TableBinding` + `ISourceInput` factory. |
 | Streaming query lifecycle | Query files become standing subscriptions until completion or Ctrl+C. | Workbench supports live subscriptions with counters; daemon profiles run continuously; tail mode displays live bounded rows. | Query lifecycle and counters are implemented in multiple paths instead of one streaming-query API. | Introduce a shared streaming query service used by TUI, tail, and daemon-local diagnostics. |
 | Schema availability | Mostly inferred from event dictionaries; low ceremony. | Stronger schema descriptors exist, but provider/source-specific table schemas are not always executable. | DeltaZulu has schema metadata but not enough binding metadata to say “this schema is runnable now.” | `schemas`/TUI should show table, aliases, columns, and executable/schema-only state. |
-| Cross-platform input model | Windows-heavy with syslog/csv support. | Cross-platform inputs exist; Windows-specific inputs are conditionally compiled; `DeltaZulu.Parse` is the planned parser-materialization path for raw/non-structured text sources. | Table naming examples are currently Windows-centric, and parser migration could accidentally collapse concrete aliases into generic family tables. | Use platform-neutral table bindings with Windows, Linux, and local raw discovery adapters. Keep KqlTools-style table aliases (`EtwTcp`, `EtwDns`, file stems, plus deliberate raw-log aliases such as `AuthLog` or `NginxAccess`) separate from Parse materialization. |
+| Cross-platform input model | Windows-heavy with syslog/csv support. | Cross-platform inputs exist; Windows-specific inputs are conditionally compiled; `DeltaZulu.Parse` is the planned parser-materialization path for raw/non-structured text sources. | Table naming examples are currently Windows-centric, and parser replacement could accidentally collapse concrete aliases into generic family tables. | Use platform-neutral table bindings with Windows, Linux, and local raw discovery adapters. Keep KqlTools-style table aliases (`EtwTcp`, `EtwDns`, file stems, plus deliberate raw-log aliases such as `AuthLog` or `NginxAccess`) separate from Parse materialization. |
 | Query authoring | Query starts with the actual stream alias. | TUI insertion currently emits `<Table> | Source ~= "<source>"` for some profile sources. | The inserted query is more complex than KqlTools and exposes internal source filtering. | Insert only the concrete table alias when a table binding is unambiguous. |
 | Output model | Streaming output sinks are pluggable. | Agent pipeline forwards records; workbench/TUI displays tables; durable/FORWARDER output exists for daemon paths. | Local streaming query output is not yet a pluggable sink model like KqlTools. | Define output sinks for local streaming queries: TUI table, NDJSON, MessagePack/FORWARDER, ADX/export later. |
 | Multi-resource queries | Primarily one input observable per command/query. | Current profile executor is also effectively one source stream. | Multi-table joins are not the immediate KqlTools parity target. | First match KqlTools single-stream behavior; defer multi-table joins/catalog composition. |
@@ -131,7 +131,7 @@ This should subsume `BoundWorkbenchSource` for local query execution while allow
 query text -> leading table token -> TableBinding -> executable input -> Rx.Kql observable name
 ```
 
-For `EtwTcp | where ...`, the resolver should select the `EtwTcp` binding and pass `EtwTcp` to `KqlNodeHub.FromFiles`. `Source` should remain a compatibility alias, not the default observable name for new local queries.
+For `EtwTcp | where ...`, the resolver should select the `EtwTcp` binding and pass `EtwTcp` to `KqlNodeHub.FromFiles`. An internal `Source` observable may remain where required for current execution, but is not a required historical public alias (DEC-0039).
 
 ### 3. Cross-platform resource discovery
 
@@ -196,16 +196,11 @@ The service should own query validation, Rx.Kql startup, counters, cancellation,
 - Optional future ADX/export sink.
 - Optional bridge to existing durable/FORWARDER delivery when a query is promoted to a profile.
 
-### 7. Compatibility and migration
+### 7. Current profile and table binding
 
-**Gap:** Existing profiles and tests expect `Source` normalization behavior.
+**Gap:** Current profiles and tests exercise `Source` normalization behavior.
 
-**Action:** Keep compatibility deliberately:
-
-- Continue supporting `Source | ...` for existing resource profiles.
-- Add aliases from old family tables to concrete table bindings when unambiguous.
-- Warn when a query uses `Source` in the local workbench and a concrete table alias is available.
-- Add migration docs showing `Etw | Source ~= "Tcp"` becoming `EtwTcp | ...` where possible.
+**Action:** Define and qualify the current resource binding contract. Prefer concrete logical names, retaining aliases only for current semantic requirements; update current profiles and fixtures directly. DEC-0039 excludes old family-table aliases, compatibility warnings and migration documentation required solely for previous development profiles.
 
 ## Prioritized implementation roadmap
 
@@ -218,7 +213,7 @@ The service should own query validation, Rx.Kql startup, counters, cancellation,
 | P1 | Update schema tree insertion to use table aliases directly. | Users type what they see in the schema tree. |
 | P1 | Add Windows and Linux discovery adapters. | Catalog works on both Windows and Linux. |
 | P2 | Add `StreamingQueryService` and local output sinks. | TUI, tail, and local diagnostics share one streaming-query pipeline. |
-| P2 | Add migration warnings/docs for `Source` and family-table queries. | Existing profiles remain compatible while new authoring gets simpler. |
+| P2 | Reconcile current profile and workbench resource bindings. | Current queries resolve correctly through the same resource catalogue. |
 | P3 | Consider multi-table joins or multiple concurrent bindings. | Future platform-style local analytics, not required for KqlTools parity. |
 
 ## Acceptance tests
@@ -229,7 +224,7 @@ Add tests that prove the gap is closed:
 - Catalog returns executable raw/non-structured log bindings such as `AuthLog`, `NginxAccess`, `Syslog`, `Auditd`, or file-stem aliases when configured paths/resources exist, while `DeltaZulu.Parse` supplies their parser-derived fields from patterns.
 - `EtwTcp | where EventId in (10, 11)` resolves `EtwTcp` and passes `EtwTcp` to Rx.Kql.
 - `AuthLog | where Severity == "error"` resolves a raw auth.log binding and passes `AuthLog` to Rx.Kql after Parse materialization.
-- Existing `Source | ...` profile queries still execute through compatibility aliases.
+- Current profile queries resolve and execute against their selected resource, without requiring obsolete public aliases.
 - Unknown tables fail before opening source inputs.
 - Schema tree selection inserts the concrete table name.
 - Live query counters report read, matched, error, and last-event values consistently across TUI and tail mode.

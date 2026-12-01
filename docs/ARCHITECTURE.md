@@ -162,8 +162,7 @@ unrecognized event uses topic `unrecognized` and is still published.
 
 ## Profiles, parser generations, and identities
 
-`parse.query` is an optional, backwards-compatible profile property. Its V1
-grammar is only:
+`parse.query` is an optional profile property. Its current grammar is only:
 
 ```kusto
 <table>
