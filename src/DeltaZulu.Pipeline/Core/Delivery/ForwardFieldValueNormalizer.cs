@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Globalization;
 using System.Text.Json;
 using DeltaZulu.Forward;
 
@@ -97,7 +96,8 @@ internal static class ForwardFieldValueNormalizer
     private static object? NormalizeJsonElement(JsonElement element) => element.ValueKind switch {
         JsonValueKind.Object => NormalizeJsonObject(element),
         JsonValueKind.Array => NormalizeJsonArray(element),
-        JsonValueKind.String => element.TryGetDateTimeOffset(out var timestamp) ? timestamp.ToString("O", CultureInfo.InvariantCulture) : element.GetString(),
+        // Legacy untagged JSON cannot distinguish a typed instant from literal text.
+        JsonValueKind.String => element.GetString(),
         JsonValueKind.Number => element.TryGetInt64(out var integer) ? integer : element.TryGetDouble(out var number) ? number : element.GetRawText(),
         JsonValueKind.True => true,
         JsonValueKind.False => false,
