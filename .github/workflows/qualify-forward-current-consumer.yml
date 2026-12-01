@@ -1,0 +1,98 @@
+name: Qualify current Forward packed consumer
+on:
+  push:
+    branches: [test/forward-current-consumer]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: DeltaZulu-OU/DeltaZulu.Forward
+          ref: 10af3b528105eeb2300267913469b5fc24979219
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Pack exact qualified source
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet restore DeltaZulu.Forward.slnx --locked-mode
+          dotnet build DeltaZulu.Forward.slnx -c Release --no-restore
+          dotnet pack src/DeltaZulu.Forward/DeltaZulu.Forward.csproj -c Release --no-build --no-restore -p:PackageVersion=0.3.2-qualification.1 -o "$RUNNER_TEMP/candidate"
+          test -z "$(git status --porcelain --untracked-files=all -- ':(glob)**/packages.lock.json')"
+          sha256sum "$RUNNER_TEMP/candidate"/*.nupkg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: forward-candidate
+          path: ${{ runner.temp }}/candidate/*.nupkg
+          if-no-files-found: error
+  consume:
+    needs: pack
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v7
+        with:
+          name: forward-candidate
+          path: ${{ runner.temp }}/candidate
+      - name: Restore and test exact current package in Agent
+        shell: bash
+        env:
+          NuGetPackageSourceCredentials_deltazulu-github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os,pathlib,xml.etree.ElementTree as ET
+          p=pathlib.Path("NuGet.config")
+          doc=ET.parse(p)
+          root=doc.getroot()
+          ET.SubElement(root.find("packageSources"),"add",key="candidate",value=os.path.join(os.environ["RUNNER_TEMP"],"candidate"))
+          mapping=ET.SubElement(root.find("packageSourceMapping"),"packageSource",key="candidate")
+          ET.SubElement(mapping,"package",pattern="DeltaZulu.Forward")
+          doc.write(p,encoding="utf-8",xml_declaration=True)
+          p=pathlib.Path("Directory.Packages.props")
+          doc=ET.parse(p)
+          entries=[e for e in doc.iter("PackageVersion") if e.attrib["Include"]=="DeltaZulu.Forward"]
+          assert len(entries)==1
+          entries[0].set("Version","[0.3.2-qualification.1]")
+          doc.write(p,encoding="utf-8")
+          PY
+          dotnet restore DeltaZulu.Agent.slnx --force-evaluate -p:RestoreLockedMode=false --packages "$RUNNER_TEMP/consumer-cache"
+          dotnet restore DeltaZulu.Agent.slnx --locked-mode --packages "$RUNNER_TEMP/consumer-cache"
+          python - <<'PY'
+          import hashlib,json,os,pathlib,subprocess
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          candidate=list((root/"candidate").glob("DeltaZulu.Forward.0.3.2-qualification.1.nupkg"))
+          assert len(candidate)==1,candidate
+          installed=root/"consumer-cache"/"deltazulu.forward"/"0.3.2-qualification.1"/"deltazulu.forward.0.3.2-qualification.1.nupkg"
+          assert installed.read_bytes()==candidate[0].read_bytes()
+          seen=0
+          for name in subprocess.check_output(["git","ls-files","*packages.lock.json"],text=True).splitlines():
+              for target,deps in json.loads(pathlib.Path(name).read_text(encoding="utf-8-sig"))["dependencies"].items():
+                  if "DeltaZulu.Forward" in deps:
+                      assert deps["DeltaZulu.Forward"]["resolved"]=="0.3.2-qualification.1",(name,target)
+                      seen+=1
+          assert seen
+          print("CANDIDATE_CONSUMED",hashlib.sha256(installed.read_bytes()).hexdigest(),seen)
+          PY
+          dotnet build DeltaZulu.Agent.slnx -c Release --no-restore
+          dotnet test DeltaZulu.Agent.slnx -c Release --no-build --no-restore
+          dotnet package list --vulnerable --include-transitive --no-restore
