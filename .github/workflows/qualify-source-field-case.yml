@@ -1,0 +1,89 @@
+name: Qualify source field case preservation
+
+on:
+  pull_request:
+    paths:
+      - '.github/*.yml'
+      - '.github/workflows/*.yml'
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'NuGet.config'
+      - 'global.json'
+      - 'profiles/**'
+      - 'docs/*.md'
+      - '*.slnx'              # Triggers on any solution file changes without hardcoding the name
+      - 'src/**'
+      - 'tests/**'
+  push:
+    branches: [ fix/source-field-case-preservation ]
+    paths:
+      - '.github/*.yml'
+      - '.github/workflows/*.yml'
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'NuGet.config'
+      - 'global.json'
+      - 'profiles/**'
+      - 'docs/*.md'
+      - '*.slnx'
+      - 'src/**'
+      - 'tests/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  unit-tests:
+    name: ${{ matrix.os }} unit tests
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest, macos-latest ]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Use 'recursive' to fetch nested submodules, or 'true' for just the top-level ones
+          submodules: recursive
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restore packages
+        env:
+          NuGetPackageSourceCredentials_deltazulu-github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
+        run: dotnet restore --locked-mode
+
+      - name: Verify dependency locks
+        shell: pwsh
+        run: |
+          $changes = git status --porcelain --untracked-files=all -- ':(glob)**/packages.lock.json'
+          if ($changes) { throw 'Restore changed the committed dependency locks.' }
+
+      - name: Build
+        run: dotnet build --configuration Release --no-restore
+
+      - name: Test
+        run: dotnet test --configuration Release --no-build --logger "trx;LogFileName=test-results.trx" --results-directory TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-${{ matrix.os }}
+          path: TestResults/**/*.trx
+          if-no-files-found: ignore

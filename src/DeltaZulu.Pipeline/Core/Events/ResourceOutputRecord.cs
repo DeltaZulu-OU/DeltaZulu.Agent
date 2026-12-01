@@ -38,7 +38,7 @@ public sealed record ResourceOutputRecord
 
         return new ResourceOutputRecord {
             Metadata = metadata,
-            Event = DictionaryCoercion.ToObjectDictionary(source.Fields)
+            Event = new Dictionary<string, object?>(source.Fields, StringComparer.Ordinal)
         };
     }
 

@@ -246,6 +246,25 @@ public sealed class ForwarderTests
     }
 
     [TestMethod]
+    public void SourceShapedOutputPreservesCaseDistinctFieldsThroughV0()
+    {
+        var source = new SourceEvent(new ResourceMetadata {
+            SourceType = "Syslog", SourceName = "auth.log"
+        }, new Dictionary<string, object?>(StringComparer.Ordinal) {
+            ["a"] = 1, ["A"] = 2L, ["literal"] = "2026-01-15T08:09:10Z"
+        });
+
+        var output = ResourceOutputRecord.FromSource(source);
+        var record = ResourceOutputRecordForwardMapper.ToForwardLogRecord(output);
+        var restored = ForwarderDeliveryRecordSerializer.Deserialize(new ForwarderDeliveryRecordSerializer().Serialize(record));
+
+        Assert.AreEqual(3, restored.Fields.Count);
+        Assert.AreEqual(1, Assert.IsInstanceOfType<int>(restored.Fields["a"]));
+        Assert.AreEqual(2L, Assert.IsInstanceOfType<long>(restored.Fields["A"]));
+        Assert.AreEqual("2026-01-15T08:09:10Z", restored.Fields["literal"]);
+    }
+
+    [TestMethod]
     public void ForwarderV0PreservesCaseDistinctFieldsAndExistingUntypedJsonValues()
     {
         using var source = JsonDocument.Parse("{\"a\":1,\"A\":2}");
