@@ -175,6 +175,9 @@ public sealed class ForwarderInput : ISourceInput
             }
         };
 
-        return new SourceEvent(metadata, new Dictionary<string, object?>(record.Fields, StringComparer.OrdinalIgnoreCase));
+        return new SourceEvent(metadata, new Dictionary<string, object?>(record.Fields, StringComparer.Ordinal)) {
+            ConversionLosses = record.ConversionLosses,
+            NullReasons = record.NullReasons
+        };
     }
 }

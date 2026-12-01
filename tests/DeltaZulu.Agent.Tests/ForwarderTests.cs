@@ -349,6 +349,33 @@ public sealed class ForwarderTests
     }
 
     [TestMethod]
+    public void ForwarderInput_PreservesIndependentProvenanceAndOrdinalFields()
+    {
+        var input = new ForwardLogRecord {
+            DeliveryId = "delivery", AgentId = "agent", SourceType = "test",
+            SourceName = "source", RecordId = "record", CreatedAt = DateTimeOffset.UtcNow,
+            Fields = new Dictionary<string, object?> { ["a"] = null, ["A"] = 42 },
+            ConversionLosses = new Dictionary<string, ForwardConversionLoss> {
+                ["a"] = new() { DeclaredType = "int", Reason = "Unrepresentable" }
+            },
+            NullReasons = new Dictionary<string, ForwardNullReason> {
+                ["missing"] = ForwardNullReason.RecordSourceMissing
+            }
+        };
+        var method = typeof(ForwarderInput).GetMethod("ToSourceEvent", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        Assert.IsNotNull(method);
+        var source = Assert.IsInstanceOfType<SourceEvent>(method.Invoke(null, [input]));
+        var output = ResourceOutputRecord.FromSource(source);
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(output)));
+        Assert.IsNull(wire.Fields["a"]);
+        Assert.AreEqual(42, wire.Fields["A"]);
+        Assert.AreEqual("Unrepresentable", wire.ConversionLosses!["a"].Reason);
+        Assert.AreEqual(ForwardNullReason.RecordSourceMissing, wire.NullReasons!["missing"]);
+        Assert.IsFalse(wire.Fields.ContainsKey("missing"));
+    }
+
+    [TestMethod]
     public void ForwarderHealthReporter_EmitHealthSnapshot_WritesToDiagnosticSink()
     {
         using var directory = new TemporaryDirectory();

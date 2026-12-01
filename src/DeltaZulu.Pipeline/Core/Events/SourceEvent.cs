@@ -8,6 +8,8 @@ public sealed record SourceEvent(
 {
     public IReadOnlyDictionary<string, ForwardConversionLoss>? ConversionLosses { get; init; }
 
+    public IReadOnlyDictionary<string, ForwardNullReason>? NullReasons { get; init; }
+
     public IDictionary<string, object?> ToKqlRow()
     {
         var row = new Dictionary<string, object?>(Fields.Count + 2, StringComparer.Ordinal);

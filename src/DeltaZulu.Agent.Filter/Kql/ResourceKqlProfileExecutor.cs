@@ -582,7 +582,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                     if (field.Value is null)
                         fields.TryAdd(field.Key, null);
                 }
-                record = record with { Event = fields, ConversionLosses = losses };
+                record = record with { Event = fields, ConversionLosses = losses, NullReasons = sourceEvent.NullReasons };
             }
             output.OnNext(record);
         }
@@ -594,8 +594,20 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
 
     private static SourceEvent NormalizeSource(SourceEvent source, DeclaredFieldNormalizer normalizer)
     {
-        var (fields, losses) = normalizer.Normalize(source.Fields);
-        var provenance = new Dictionary<string, ForwardConversionLoss>(StringComparer.Ordinal);
+        // A previously reported loss is evidence about an earlier conversion.
+        // Do not reinterpret that field using a different declared type.
+        var candidates = source.Fields.Where(pair => source.ConversionLosses?.ContainsKey(pair.Key) != true)
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        var (normalized, losses) = normalizer.Normalize(candidates);
+        var fields = new Dictionary<string, object?>(normalized, StringComparer.Ordinal);
+        if (source.ConversionLosses is not null)
+        {
+            foreach (var name in source.ConversionLosses.Keys)
+                fields.Add(name, source.Fields[name]);
+        }
+        var provenance = source.ConversionLosses is null
+            ? new Dictionary<string, ForwardConversionLoss>(StringComparer.Ordinal)
+            : new Dictionary<string, ForwardConversionLoss>(source.ConversionLosses, StringComparer.Ordinal);
         foreach (var loss in losses)
         {
             provenance.Add(loss.Key, new ForwardConversionLoss {

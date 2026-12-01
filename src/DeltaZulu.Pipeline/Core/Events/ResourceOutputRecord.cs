@@ -24,6 +24,10 @@ public sealed record ResourceOutputRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, ForwardConversionLoss>? ConversionLosses { get; init; }
 
+    [JsonPropertyName("nullReasons")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, ForwardNullReason>? NullReasons { get; init; }
+
     public static ResourceOutputRecord FromSource(SourceEvent source, string? profileId = null, string? profileVersion = null)
     {
         var metadata = source.Metadata.ToDictionary();
@@ -44,7 +48,8 @@ public sealed record ResourceOutputRecord
         return new ResourceOutputRecord {
             Metadata = metadata,
             Event = new Dictionary<string, object?>(source.Fields, StringComparer.Ordinal),
-            ConversionLosses = source.ConversionLosses
+            ConversionLosses = source.ConversionLosses,
+            NullReasons = source.NullReasons
         };
     }
 

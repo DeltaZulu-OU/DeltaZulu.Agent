@@ -26,7 +26,8 @@ public static class ResourceOutputRecordForwardMapper
             RecordId = recordId,
             CreatedAt = DateTimeOffset.UtcNow,
             Fields = BuildFields(record),
-            ConversionLosses = RetainUnmodifiedLosses(record)
+            ConversionLosses = RetainUnmodifiedLosses(record),
+            NullReasons = RetainUnmodifiedNullReasons(record)
         };
     }
 
@@ -39,6 +40,17 @@ public static class ResourceOutputRecordForwardMapper
         // be attached to a replacement value.
         var overwritten = new HashSet<string>(record.Enrichment.Keys, StringComparer.Ordinal);
         return record.ConversionLosses
+            .Where(pair => !overwritten.Contains(pair.Key))
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+    }
+
+    private static IReadOnlyDictionary<string, ForwardNullReason>? RetainUnmodifiedNullReasons(ResourceOutputRecord record)
+    {
+        if (record.NullReasons is null || record.Enrichment is null)
+            return record.NullReasons;
+
+        var overwritten = new HashSet<string>(record.Enrichment.Keys, StringComparer.Ordinal);
+        return record.NullReasons
             .Where(pair => !overwritten.Contains(pair.Key))
             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
     }
