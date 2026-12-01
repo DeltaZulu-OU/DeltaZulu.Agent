@@ -31,9 +31,11 @@ jobs:
           NuGetPackageSourceCredentials_deltazulu-github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --user "$GH_ACTOR:$GH_TOKEN" https://nuget.pkg.github.com/DeltaZulu-OU/download/deltazulu.forward/0.3.2/deltazulu.forward.0.3.2.nupkg --output "$RUNNER_TEMP/forward.nupkg"
+          curl --fail --silent --show-error --location --user "$GH_ACTOR:$GH_TOKEN" https://nuget.pkg.github.com/DeltaZulu-OU/download/deltazulu.forward/0.3.2/deltazulu.forward.0.3.2.nupkg --output "$RUNNER_TEMP/forward.nupkg"
           python - <<'PY'
-          import os,pathlib,xml.etree.ElementTree as ET
+          import os,pathlib,xml.etree.ElementTree as ET,zipfile
+          archive=pathlib.Path(os.environ["RUNNER_TEMP"])/"forward.nupkg"
+          assert zipfile.is_zipfile(archive), ("Feed response is not a NuGet ZIP archive", archive.stat().st_size)
           p=pathlib.Path("Directory.Packages.props")
           doc=ET.parse(p)
           entries=[e for e in doc.iter("PackageVersion") if e.attrib["Include"]=="DeltaZulu.Forward"]
@@ -47,7 +49,11 @@ jobs:
           import hashlib,json,os,pathlib,subprocess
           root=pathlib.Path(os.environ["RUNNER_TEMP"])
           installed=root/"consumer-cache"/"deltazulu.forward"/"0.3.2"/"deltazulu.forward.0.3.2.nupkg"
-          assert installed.read_bytes()==(root/"forward.nupkg").read_bytes()
+          downloaded=(root/"forward.nupkg").read_bytes()
+          actual=installed.read_bytes()
+          print("FEED_ARCHIVE",len(downloaded),hashlib.sha256(downloaded).hexdigest())
+          print("RESTORED_ARCHIVE",len(actual),hashlib.sha256(actual).hexdigest())
+          assert actual==downloaded, "Restored archive differs from authenticated feed download"
           seen=0
           for name in subprocess.check_output(["git","ls-files","*packages.lock.json"],text=True).splitlines():
               for target,deps in json.loads(pathlib.Path(name).read_text(encoding="utf-8-sig"))["dependencies"].items():
