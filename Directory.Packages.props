@@ -3,10 +3,10 @@
     <PackageVersion Include="DeltaZulu.Kql" Version="[2.0.0]" />
     <PackageVersion Include="CsvHelper" Version="33.1.0" />
     <PackageVersion Include="DeltaZulu.DurableBuffer" Version="1.0.0" />
-    <PackageVersion Include="DeltaZulu.Forward" Version="0.3.1" />
+    <PackageVersion Include="DeltaZulu.Forward" Version="[0.3.2]" />
     <PackageVersion Include="DeltaZulu.LocalStream" Version="1.1.0" />
     <PackageVersion Include="DeltaZulu.Parse" Version="0.1.1" />
-    <!-- Temporary consumer pin: published Forward 0.3.1 still resolves vulnerable MessagePack 3.1.8. Remove after adopting a qualified patched Forward release. -->
+    <!-- MessagePack is also a direct Agent dependency; retain the qualified version. -->
     <PackageVersion Include="MessagePack" Version="3.1.12" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.0" />
     <PackageVersion Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="4.0.2" />

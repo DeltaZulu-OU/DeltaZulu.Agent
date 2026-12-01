@@ -483,8 +483,8 @@
       },
       "System.IO.Hashing": {
         "type": "Transitive",
-        "resolved": "10.0.11",
-        "contentHash": "OzKDcIRkeNJeC8qAsbn8yJXnfTLP1dtkWILe+T56Gf/z+IkAASi7sMqLqJQat08j5z/mRN5xVtoAwbkMNMoBUQ=="
+        "resolved": "11.0.0",
+        "contentHash": "U+Bv2qCYt6eONi+arSP0QIp4uTO6os6uceBsqiAwruZ+Wo2HrRhO/0tj38M9URJtS+4DhAtT3ka2TGNFYsnhyQ=="
       },
       "System.IO.Pipelines": {
         "type": "Transitive",
@@ -583,7 +583,7 @@
         "dependencies": {
           "CsvHelper": "[33.1.0, )",
           "DeltaZulu.DurableBuffer": "[1.0.0, )",
-          "DeltaZulu.Forward": "[0.3.1, )",
+          "DeltaZulu.Forward": "[0.3.2, 0.3.2]",
           "DeltaZulu.LocalStream": "[1.1.0, )",
           "DeltaZulu.Parse": "[0.1.1, )",
           "MessagePack": "[3.1.12, )",
@@ -628,14 +628,14 @@
       },
       "DeltaZulu.Forward": {
         "type": "CentralTransitive",
-        "requested": "[0.3.1, )",
-        "resolved": "0.3.1",
-        "contentHash": "9oO4qq1ZDwuh/kFh5YOpaTKNcSno0wd7CHe+oVEVmGf2ViRjBGJD8G0WLH31B+ZlUVR9DVssbWbrwCIYPqWOJg==",
+        "requested": "[0.3.2, 0.3.2]",
+        "resolved": "0.3.2",
+        "contentHash": "6Vb7+M0j1enCh7Yc8xrNKpUIajuMfbhHRN+pjzmOyjqR6kVXcD71921/QltVkdFwBMiVZfGsg4PhU1IKIOLXTg==",
         "dependencies": {
-          "MessagePack": "3.1.8",
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.11",
-          "Microsoft.Extensions.Logging.Abstractions": "10.0.11",
-          "System.IO.Hashing": "10.0.11"
+          "MessagePack": "3.1.12",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "11.0.0",
+          "Microsoft.Extensions.Logging.Abstractions": "11.0.0",
+          "System.IO.Hashing": "11.0.0"
         }
       },
       "DeltaZulu.LocalStream": {
