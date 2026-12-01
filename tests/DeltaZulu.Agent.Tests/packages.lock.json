@@ -545,7 +545,9 @@
       "deltazulu.agent.filter": {
         "type": "Project",
         "dependencies": {
+          "DeltaZulu.Agent.SchemaMetadata": "[1.0.0, )",
           "DeltaZulu.DurableBuffer": "[1.0.0, )",
+          "DeltaZulu.Kql": "[2.0.0, 2.0.0]",
           "DeltaZulu.LocalStream": "[1.1.0, )",
           "DeltaZulu.Pipeline": "[1.0.0, )",
           "DeltaZulu.Rx.Kql": "[1.0.0, 1.0.0]",
