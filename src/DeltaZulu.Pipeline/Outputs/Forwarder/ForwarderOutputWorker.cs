@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Text.Json;
 using DeltaZulu.DurableBuffer.Abstractions;
 using DeltaZulu.DurableBuffer.Chunks;
 using DeltaZulu.Forward;
@@ -100,11 +99,7 @@ internal sealed class ForwarderOutputWorker
             var records = new List<ForwardLogRecord>();
             foreach (var recordBytes in ChunkFormat.ReadRecords(chunkBytes.AsMemory(0, fileLength)))
             {
-                var record = JsonSerializer.Deserialize<ForwardLogRecord>(recordBytes.Span, ForwarderOutputJson.Options);
-                if (record is not null)
-                {
-                    records.Add(record);
-                }
+                records.Add(ForwarderDeliveryRecordSerializer.Deserialize(recordBytes));
             }
 
             return records;

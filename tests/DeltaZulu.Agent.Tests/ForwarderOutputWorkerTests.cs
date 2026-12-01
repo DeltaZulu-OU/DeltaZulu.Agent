@@ -38,6 +38,17 @@ public sealed class ForwarderOutputWorkerTests
         Assert.IsNotNull(sentBatch);
         Assert.AreEqual(Guid.Parse(chunk.Id.Value), sentBatch.BatchId,
             "The batch id sent to the transport must be a deterministic derivation of the chunk id.");
+        var record = sentBatch.Records.Single();
+        Assert.AreEqual(42, Assert.IsInstanceOfType<int>(record.Fields["int"]));
+        Assert.AreEqual(42L, Assert.IsInstanceOfType<long>(record.Fields["long"]));
+        Assert.AreEqual(TimeSpan.FromTicks(-1), record.Fields["duration"]);
+        Assert.AreEqual(Instant, Assert.IsInstanceOfType<DateTime>(record.Fields["instant"]));
+        Assert.AreEqual(Instant.ToString("O", System.Globalization.CultureInfo.InvariantCulture), record.Fields["text"]);
+        Assert.AreEqual(1.25m, record.Fields["decimal"]);
+        Assert.AreEqual(ForwardNullReason.AccessDenied, record.NullReasons!["absent"]);
+        Assert.AreEqual("Narrowed", record.ConversionLosses!["narrowed"].Reason);
+        Assert.AreEqual("real", record.ConversionLosses!["narrowed"].DeclaredType);
+        Assert.AreEqual(1.25d, record.Fields["narrowed"]);
 
         var snapshot = worker.GetSnapshot();
         Assert.AreEqual(1, snapshot.SendAttemptsTotal);
@@ -168,6 +179,33 @@ public sealed class ForwarderOutputWorkerTests
     }
 
     [TestMethod]
+    public async Task RunAsync_UnsupportedPersistedRecord_DeadLettersWithoutSend()
+    {
+        using var directory = new TemporaryDirectory();
+        var reader = new StubBufferReader();
+        var calls = 0;
+        var worker = new ForwarderOutputWorker(reader, new CallbackTransport(batch => {
+            calls++;
+            return new DeliveryAck { BatchId = batch.BatchId, Accepted = true };
+        }), new ForwarderRetryConfiguration());
+
+        var chunk = await CreateChunkOnDiskAsync(directory.Path, serializer: new UnsupportedRecordSerializer());
+        await reader.EnqueueAsync(chunk);
+        reader.CompleteChannel();
+        await worker.RunAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual(0, calls);
+        Assert.IsEmpty(reader.Completed);
+        Assert.HasCount(1, reader.DeadLettered);
+        Assert.Contains("Unsupported Agent persisted-record format", reader.DeadLettered[0].Reason!);
+    }
+
+    private sealed class UnsupportedRecordSerializer : IRecordSerializer<ForwardLogRecord>
+    {
+        public ReadOnlyMemory<byte> Serialize(ForwardLogRecord record) => "{}"u8.ToArray();
+    }
+
+    [TestMethod]
     public async Task RunAsync_Cancellation_StopsWorker()
     {
         var reader = new StubBufferReader();
@@ -186,7 +224,8 @@ public sealed class ForwarderOutputWorkerTests
 
     private static async Task<StoredChunk> CreateChunkOnDiskAsync(
         string directoryPath,
-        int declaredRecordCount = 1)
+        int declaredRecordCount = 1,
+        IRecordSerializer<ForwardLogRecord>? serializer = null)
     {
         await using var host = new DurableBufferHost<ForwardLogRecord>(
             new DurableBufferOptions {
@@ -195,7 +234,7 @@ public sealed class ForwarderOutputWorkerTests
                 MaxChunkBytes = 4096,
                 MaxChunkAge = TimeSpan.FromMinutes(5)
             },
-            new ForwarderDeliveryRecordSerializer());
+            serializer ?? new ForwarderDeliveryRecordSerializer());
 
         await host.StartAsync(CancellationToken.None);
         var result = await host.Writer.WriteAsync(CreateRecord(), CancellationToken.None);
@@ -222,6 +261,8 @@ public sealed class ForwarderOutputWorkerTests
         };
     }
 
+    private static readonly DateTime Instant = new DateTime(2026, 1, 15, 8, 9, 10, DateTimeKind.Utc).AddTicks(1234567);
+
     private static ForwardLogRecord CreateRecord() => new() {
         DeliveryId = Guid.NewGuid().ToString("N"),
         AgentId = "agent-01",
@@ -229,7 +270,15 @@ public sealed class ForwarderOutputWorkerTests
         SourceName = "auth.log",
         RecordId = "42",
         CreatedAt = DateTimeOffset.UtcNow,
-        Fields = new Dictionary<string, object?> { ["Message"] = "hello" }
+        Fields = new Dictionary<string, object?> {
+            ["Message"] = "hello", ["int"] = 42, ["long"] = 42L,
+            ["instant"] = Instant, ["text"] = Instant.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            ["duration"] = TimeSpan.FromTicks(-1), ["decimal"] = 1.25m, ["narrowed"] = 1.25d
+        },
+        NullReasons = new Dictionary<string, ForwardNullReason> { ["absent"] = ForwardNullReason.AccessDenied },
+        ConversionLosses = new Dictionary<string, ForwardConversionLoss> {
+            ["narrowed"] = new() { Reason = "Narrowed", DeclaredType = "real" }
+        }
     };
 
     private sealed class StubBufferReader : IDurableBufferReader

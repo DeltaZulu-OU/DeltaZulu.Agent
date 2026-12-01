@@ -7,7 +7,6 @@ using DeltaZulu.Pipeline.Core.Abstractions;
 using DeltaZulu.Pipeline.Core.Delivery;
 using DeltaZulu.Pipeline.Core.Events;
 using DeltaZulu.Forward;
-using DeltaZulu.Pipeline.Core.Ndjson;
 using DeltaZulu.Pipeline.Core.Observability;
 using DeltaZulu.Pipeline.Inputs.Forwarder;
 using DeltaZulu.Pipeline.Outputs.Forwarder;
@@ -206,37 +205,65 @@ public sealed class ForwarderTests
     [DataRow("2026-01-15T08:09:10")]
     [DataRow("2026-01-15T08:09:10Z")]
     [DataRow("2026-01-15T08:09:10.1234567-05:00")]
-    public void ForwarderLegacyJsonTimestampShapedStrings_RemainLiteral(string text)
+    public void ForwarderV0TimestampShapedStrings_RemainLiteral(string text)
     {
         var record = CreateTestForwardLogRecord() with {
             Fields = new Dictionary<string, object?> { ["raw"] = text, ["nested"] = new object?[] { text } }
         };
         var bytes = new ForwarderDeliveryRecordSerializer().Serialize(record);
-        var restored = JsonSerializer.Deserialize<ForwardLogRecord>(bytes.Span, TestJson.Options)!;
-        var normalized = ForwardFieldValueNormalizer.Normalize(new ForwardLogBatch {
-            BatchId = Guid.NewGuid(), Records = [restored]
-        }).Records[0];
-        Assert.AreEqual(text, normalized.Fields["raw"]);
-        Assert.AreEqual(text, Assert.IsInstanceOfType<IReadOnlyList<object?>>(normalized.Fields["nested"])[0]);
+        var restored = ForwarderDeliveryRecordSerializer.Deserialize(bytes);
+        Assert.AreEqual(text, restored.Fields["raw"]);
+        Assert.AreEqual(text, Assert.IsInstanceOfType<IReadOnlyList<object?>>(restored.Fields["nested"])[0]);
     }
 
     [TestMethod]
-    public void ForwarderLegacyJsonCannotDistinguishTypedInstantFromIdenticalText()
+    public void ForwarderV0DistinguishesTypedInstantFromIdenticalText()
     {
-        // Characterise the existing persisted format: legacy recovery cannot
-        // reconstruct a discarded field type by interpreting a string.
         var instant = new DateTime(2026, 1, 15, 8, 9, 10, DateTimeKind.Utc).AddTicks(1234567);
         var text = instant.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
         var record = CreateTestForwardLogRecord();
         var serializer = new ForwarderDeliveryRecordSerializer();
         var typed = serializer.Serialize(record with { Fields = new Dictionary<string, object?> { ["value"] = instant } });
         var literal = serializer.Serialize(record with { Fields = new Dictionary<string, object?> { ["value"] = text } });
-        Assert.AreSequenceEqual(typed.ToArray(), literal.ToArray());
-        var restored = JsonSerializer.Deserialize<ForwardLogRecord>(typed.Span, TestJson.Options)!;
-        var normalized = ForwardFieldValueNormalizer.Normalize(new ForwardLogBatch {
-            BatchId = Guid.NewGuid(), Records = [restored]
-        }).Records[0];
-        Assert.AreEqual(text, normalized.Fields["value"]);
+        Assert.IsFalse(typed.Span.SequenceEqual(literal.Span));
+        Assert.AreEqual(instant, Assert.IsInstanceOfType<DateTime>(ForwarderDeliveryRecordSerializer.Deserialize(typed).Fields["value"]));
+        Assert.AreEqual(text, Assert.IsInstanceOfType<string>(ForwarderDeliveryRecordSerializer.Deserialize(literal).Fields["value"]));
+        Assert.AreEqual(DateTimeKind.Utc, Assert.IsInstanceOfType<DateTime>(ForwarderDeliveryRecordSerializer.Deserialize(typed).Fields["value"]).Kind);
+    }
+
+    [TestMethod]
+    public void ForwarderV0RejectsUnsupportedHeadersAndVersions()
+    {
+        var payload = new ForwarderDeliveryRecordSerializer().Serialize(CreateTestForwardLogRecord()).ToArray();
+        Assert.IsTrue(payload.AsSpan(0, 5).SequenceEqual(new byte[] { 68, 90, 70, 82, 0 }));
+        Assert.ThrowsExactly<InvalidDataException>(() => ForwarderDeliveryRecordSerializer.Deserialize(payload.AsMemory(0, 4)));
+        Assert.ThrowsExactly<InvalidDataException>(() => ForwarderDeliveryRecordSerializer.Deserialize("{}"u8.ToArray()));
+        payload[4] = 1;
+        Assert.ThrowsExactly<InvalidDataException>(() => ForwarderDeliveryRecordSerializer.Deserialize(payload));
+        payload[4] = 0;
+        payload[0] = 0;
+        Assert.ThrowsExactly<InvalidDataException>(() => ForwarderDeliveryRecordSerializer.Deserialize(payload));
+    }
+
+    [TestMethod]
+    public void ForwarderV0PreservesCaseDistinctFieldsAndExistingUntypedJsonValues()
+    {
+        using var source = JsonDocument.Parse("{\"a\":1,\"A\":2}");
+        var output = CreateTestOutputRecord() with {
+            Event = new Dictionary<string, object?> { ["a"] = 1, ["A"] = 2L, ["object"] = source.RootElement }
+        };
+        var record = ResourceOutputRecordForwardMapper.ToForwardLogRecord(output);
+        var restored = ForwarderDeliveryRecordSerializer.Deserialize(new ForwarderDeliveryRecordSerializer().Serialize(record));
+        Assert.AreEqual(1, Assert.IsInstanceOfType<int>(restored.Fields["a"]));
+        Assert.AreEqual(2L, Assert.IsInstanceOfType<long>(restored.Fields["A"]));
+        var nested = Assert.IsInstanceOfType<IReadOnlyDictionary<string, object?>>(restored.Fields["object"]);
+        Assert.AreEqual(1L, nested["a"]);
+        Assert.AreEqual(2L, nested["A"]);
+
+        using var duplicate = JsonDocument.Parse("{\"a\":1,\"a\":2}");
+        Assert.ThrowsExactly<InvalidDataException>(() => new ForwarderDeliveryRecordSerializer().Serialize(record with {
+            Fields = new Dictionary<string, object?> { ["object"] = duplicate.RootElement }
+        }));
     }
 
     [TestMethod]
@@ -254,7 +281,7 @@ public sealed class ForwarderTests
         var serializer = new ForwarderDeliveryRecordSerializer();
 
         var bytes = serializer.Serialize(record);
-        var deserialized = JsonSerializer.Deserialize<ForwardLogRecord>(bytes.Span, TestJson.Options);
+        var deserialized = ForwarderDeliveryRecordSerializer.Deserialize(bytes);
 
         Assert.IsNotNull(deserialized);
         Assert.AreEqual("test-delivery-id-abc123", deserialized.DeliveryId);
@@ -433,13 +460,13 @@ public sealed class ForwarderTests
     }
 
     [TestMethod]
-    public void ForwarderDeliveryRecordSerializer_RoundtripsViaJson()
+    public void ForwarderDeliveryRecordSerializer_RoundtripsV0()
     {
         var original = CreateTestForwardLogRecord();
         var serializer = new ForwarderDeliveryRecordSerializer();
 
         var bytes = serializer.Serialize(original);
-        var deserialized = JsonSerializer.Deserialize<ForwardLogRecord>(bytes.Span, TestJson.Options);
+        var deserialized = ForwarderDeliveryRecordSerializer.Deserialize(bytes);
 
         Assert.IsNotNull(deserialized);
         Assert.AreEqual(original.AgentId, deserialized.AgentId);
@@ -792,11 +819,6 @@ public sealed class ForwarderTests
             ["Message"] = "accepted publickey"
         }
     };
-
-    private static class TestJson
-    {
-        public static JsonSerializerOptions Options { get; } = NdjsonSerializerOptions.CreateDefault();
-    }
 
     private sealed class CallbackTransport : IDeliveryTransport
     {

@@ -5,11 +5,9 @@ using DeltaZulu.Forward;
 namespace DeltaZulu.Pipeline.Core.Delivery;
 
 /// <summary>
-/// Unwraps <see cref="JsonElement" /> values left behind by the durable-buffer JSON
-/// round trip back into plain CLR values before a <see cref="ForwardLogBatch" /> reaches
-/// <see cref="ForwardLogBatchCodec.Encode" />. Final KQL-scalar validation/normalization
-/// (widening, decimal/Guid/TimeSpan handling, etc.) is owned by DeltaZulu.Forward itself;
-/// this only handles the one shape Forward's normalizer cannot: <see cref="JsonElement" />.
+/// Materializes existing untyped source <see cref="JsonElement" /> values before
+/// Agent persistence or direct Forward transport. This does not infer a declared
+/// KQL type or establish a new dynamic policy. Forward validates tagged carriers.
 /// </summary>
 internal static class ForwardFieldValueNormalizer
 {
@@ -39,7 +37,7 @@ internal static class ForwardFieldValueNormalizer
         return normalizedRecords is null ? batch : batch with { Records = normalizedRecords };
     }
 
-    private static ForwardLogRecord NormalizeRecord(ForwardLogRecord record)
+    public static ForwardLogRecord NormalizeRecord(ForwardLogRecord record)
     {
         var fields = NormalizeFields(record.Fields);
         return ReferenceEquals(fields, record.Fields) ? record : record with { Fields = fields };
@@ -57,10 +55,10 @@ internal static class ForwardFieldValueNormalizer
             }
             else if (!ReferenceEquals(normalizedValue, pair.Value))
             {
-                normalized = new Dictionary<string, object?>(fields.Count, StringComparer.OrdinalIgnoreCase);
+                normalized = new Dictionary<string, object?>(fields.Count, StringComparer.Ordinal);
                 foreach (var copy in fields)
                 {
-                    if (StringComparer.OrdinalIgnoreCase.Equals(copy.Key, pair.Key))
+                    if (StringComparer.Ordinal.Equals(copy.Key, pair.Key))
                     {
                         break;
                     }
@@ -96,7 +94,7 @@ internal static class ForwardFieldValueNormalizer
     private static object? NormalizeJsonElement(JsonElement element) => element.ValueKind switch {
         JsonValueKind.Object => NormalizeJsonObject(element),
         JsonValueKind.Array => NormalizeJsonArray(element),
-        // Legacy untagged JSON cannot distinguish a typed instant from literal text.
+        // Untyped source JSON strings are literal; do not infer timestamps.
         JsonValueKind.String => element.GetString(),
         JsonValueKind.Number => element.TryGetInt64(out var integer) ? integer : element.TryGetDouble(out var number) ? number : element.GetRawText(),
         JsonValueKind.True => true,
@@ -108,10 +106,13 @@ internal static class ForwardFieldValueNormalizer
     private static IReadOnlyDictionary<string, object?> NormalizeJsonObject(JsonElement element)
     {
         var properties = element.EnumerateObject();
-        var normalized = new Dictionary<string, object?>(properties.Count(), StringComparer.OrdinalIgnoreCase);
+        var normalized = new Dictionary<string, object?>(properties.Count(), StringComparer.Ordinal);
         foreach (var property in element.EnumerateObject())
         {
-            normalized[property.Name] = NormalizeJsonElement(property.Value);
+            if (!normalized.TryAdd(property.Name, NormalizeJsonElement(property.Value)))
+            {
+                throw new InvalidDataException("Duplicate field name in source JSON object.");
+            }
         }
 
         return normalized;

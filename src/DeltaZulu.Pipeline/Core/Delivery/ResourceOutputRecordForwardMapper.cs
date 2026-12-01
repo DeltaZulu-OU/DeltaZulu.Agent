@@ -31,7 +31,7 @@ public static class ResourceOutputRecordForwardMapper
 
     private static IReadOnlyDictionary<string, object?> BuildFields(ResourceOutputRecord record)
     {
-        var fields = new Dictionary<string, object?>(record.Event, StringComparer.OrdinalIgnoreCase);
+        var fields = new Dictionary<string, object?>(record.Event, StringComparer.Ordinal);
         if (record.Enrichment is not null)
         {
             foreach (var pair in record.Enrichment)

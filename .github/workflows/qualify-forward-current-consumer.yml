@@ -1,7 +1,7 @@
-name: Qualify current Forward packed consumer
+name: Qualify Agent V0 tagged persistence
 on:
   push:
-    branches: [test/forward-current-consumer]
+    branches: [feat/tagged-v0-agent-persistence]
 permissions:
   contents: read
   packages: read
