@@ -23,6 +23,8 @@ public sealed class DeclaredFieldNormalizer
         }
     }
 
+    public string GetDeclaredType(string field) => _types[field].Name;
+
     public (IReadOnlyDictionary<string, object?> Fields, IReadOnlyDictionary<string, KqlLossReason> Losses)
         Normalize(IReadOnlyDictionary<string, object?> fields)
     {

@@ -1,9 +1,13 @@
+using DeltaZulu.Forward;
+
 namespace DeltaZulu.Pipeline.Core.Events;
 
 public sealed record SourceEvent(
     ResourceMetadata Metadata,
     IReadOnlyDictionary<string, object?> Fields)
 {
+    public IReadOnlyDictionary<string, ForwardConversionLoss>? ConversionLosses { get; init; }
+
     public IDictionary<string, object?> ToKqlRow()
     {
         var row = new Dictionary<string, object?>(Fields.Count + 2, StringComparer.Ordinal);

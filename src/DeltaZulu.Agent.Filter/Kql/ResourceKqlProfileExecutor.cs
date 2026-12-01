@@ -4,6 +4,8 @@ using System.Reactive.Kql.CustomTypes;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Text;
+using DeltaZulu.Agent.SchemaMetadata;
+using DeltaZulu.Forward;
 using DeltaZulu.Pipeline.Core.Abstractions;
 using DeltaZulu.Pipeline.Core.Events;
 using DeltaZulu.Pipeline.Core.Profiles;
@@ -143,8 +145,11 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 ? inputTableName
                 : profile.Filter.Query;
             string normalizedQuery;
+            DeclaredFieldNormalizer normalizer;
+            var directPassThrough = string.Equals(originalQuery.Trim(), inputTableName, StringComparison.Ordinal);
             try
             {
+                normalizer = new DeclaredFieldNormalizer(SchemaTextParser.Parse(inputTableName, profile.Input.Schema, profile.Resource.Family));
                 normalizedQuery = NormalizeQueryForRxKql(originalQuery, inputTableName, observableName);
             }
             catch (Exception ex)
@@ -170,7 +175,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 // Otherwise synchronous or finite sources can complete the Subject before the hub sees events.
                 var hub = KqlNodeHub.FromFiles(
                     kqlRows,
-                    kqlOutput => OnKqlOutput(kqlOutput, profile, observer, capturedSource),
+                    kqlOutput => OnKqlOutput(kqlOutput, profile, observer, capturedSource, directPassThrough),
                     observableName,
                     queryPath);
 
@@ -205,7 +210,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                     disposables.Add(hub._outputSubscription);
                 }
 
-                var sourceSubscription = source.Subscribe(
+                var sourceSubscription = source.Select(sourceEvent => NormalizeSource(sourceEvent, normalizer)).Subscribe(
                     sourceEvent => {
                         Interlocked.Exchange(ref capturedSource, sourceEvent);
                         TryNotifyKqlRows(kqlRows, rows => rows.OnNext(DictionaryCoercion.ToKqlDictionary(sourceEvent.ToKqlRow())));
@@ -560,18 +565,45 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
 
     private static bool IsKqlIdentifierCharacter(char value) => char.IsLetterOrDigit(value) || value == '_';
 
-    private static void OnKqlOutput(KqlOutput kqlOutput, ResourceProfile profile, IObserver<ResourceOutputRecord> output, SourceEvent? sourceEvent)
+    private static void OnKqlOutput(KqlOutput kqlOutput, ResourceProfile profile, IObserver<ResourceOutputRecord> output, SourceEvent? sourceEvent, bool directPassThrough)
     {
         try
         {
             var projected = kqlOutput.Output.ToDictionary(k => k.Key, v => (object?)v.Value, StringComparer.Ordinal);
             var record = ResourceOutputRecord.FromKqlProjection(projected, profile.Id, profile.Version, sourceEvent?.Metadata, sourceEvent);
+            if (directPassThrough && sourceEvent?.ConversionLosses is { } losses)
+            {
+                // RxKql omits nulls from its input dictionary. For a bare table
+                // query, restore original explicit nulls without manufacturing
+                // a value or attributing a loss to a computed column.
+                var fields = new Dictionary<string, object?>(record.Event, StringComparer.Ordinal);
+                foreach (var field in sourceEvent.Fields)
+                {
+                    if (field.Value is null)
+                        fields.TryAdd(field.Key, null);
+                }
+                record = record with { Event = fields, ConversionLosses = losses };
+            }
             output.OnNext(record);
         }
         catch (Exception ex)
         {
             output.OnError(ex);
         }
+    }
+
+    private static SourceEvent NormalizeSource(SourceEvent source, DeclaredFieldNormalizer normalizer)
+    {
+        var (fields, losses) = normalizer.Normalize(source.Fields);
+        var provenance = new Dictionary<string, ForwardConversionLoss>(StringComparer.Ordinal);
+        foreach (var loss in losses)
+        {
+            provenance.Add(loss.Key, new ForwardConversionLoss {
+                Reason = loss.Value.ToString(),
+                DeclaredType = normalizer.GetDeclaredType(loss.Key)
+            });
+        }
+        return source with { Fields = fields, ConversionLosses = provenance };
     }
 
     private static bool RegisterScalarFunctions()

@@ -25,8 +25,22 @@ public static class ResourceOutputRecordForwardMapper
             Hostname = GetString(record.Metadata, "hostname"),
             RecordId = recordId,
             CreatedAt = DateTimeOffset.UtcNow,
-            Fields = BuildFields(record)
+            Fields = BuildFields(record),
+            ConversionLosses = RetainUnmodifiedLosses(record)
         };
+    }
+
+    private static IReadOnlyDictionary<string, ForwardConversionLoss>? RetainUnmodifiedLosses(ResourceOutputRecord record)
+    {
+        if (record.ConversionLosses is null || record.Enrichment is null)
+            return record.ConversionLosses;
+
+        // Enrichment replaces fields; source conversion evidence must not
+        // be attached to a replacement value.
+        var overwritten = new HashSet<string>(record.Enrichment.Keys, StringComparer.Ordinal);
+        return record.ConversionLosses
+            .Where(pair => !overwritten.Contains(pair.Key))
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
     }
 
     private static IReadOnlyDictionary<string, object?> BuildFields(ResourceOutputRecord record)

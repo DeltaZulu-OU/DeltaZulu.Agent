@@ -1,3 +1,8 @@
+using System.Reactive.Linq;
+using DeltaZulu.Pipeline.Core.Events;
+using DeltaZulu.Pipeline.Core.Profiles;
+using DeltaZulu.Pipeline.Core.Delivery;
+using DeltaZulu.Forward;
 using DeltaZulu.Agent.Filter.Kql;
 using DeltaZulu.Agent.SchemaMetadata;
 using DeltaZulu.Kql;
@@ -7,6 +12,30 @@ namespace DeltaZulu.Agent.Tests;
 [TestClass]
 public sealed class DeclaredFieldNormalizerTests
 {
+    [TestMethod]
+    public void Execute_BareTablePreservesDeclaredConversionsAndLossesThroughForward()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.normalization",
+            Input = new ResourceInputContract { Table = "Source", Schema = "good:long,bad:int,literal:string" },
+            Filter = new ResourceFilter { Query = "Source" }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["good"] = 42, ["bad"] = "42", ["literal"] = "0042"
+        });
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
+        Assert.AreEqual(42L, wire.Fields["good"]);
+        Assert.AreEqual("0042", wire.Fields["literal"]);
+        Assert.IsNull(wire.Fields["bad"]);
+        Assert.AreEqual("Unrepresentable", wire.ConversionLosses!["bad"].Reason);
+        Assert.AreEqual("int", wire.ConversionLosses["bad"].DeclaredType);
+        Assert.AreEqual("42", source.Fields["bad"]);
+    }
+
     [TestMethod]
     public void Normalize_UsesDeclaredTypesAndSeparateLosses()
     {
