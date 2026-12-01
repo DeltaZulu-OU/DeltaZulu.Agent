@@ -11,6 +11,15 @@
           "Microsoft.Extensions.Logging.Abstractions": "10.0.10"
         }
       },
+      "DeltaZulu.Kql": {
+        "type": "Direct",
+        "requested": "[2.0.0, 2.0.0]",
+        "resolved": "2.0.0",
+        "contentHash": "3Pn++TSbKA+RZLKJ7Wl3Dm88TEspKRyi9dYx3Uu236UP7xAyxIP3AbYxA2Qv/e1YVtO8z4qi2g6zDbBq/wR7Dg==",
+        "dependencies": {
+          "Microsoft.Azure.Kusto.Language": "[12.4.1]"
+        }
+      },
       "DeltaZulu.LocalStream": {
         "type": "Direct",
         "requested": "[1.1.0, )",
@@ -219,6 +228,9 @@
         "dependencies": {
           "System.Reactive": "4.0.0"
         }
+      },
+      "deltazulu.agent.schemametadata": {
+        "type": "Project"
       },
       "deltazulu.pipeline": {
         "type": "Project",
@@ -355,6 +367,15 @@
           "Microsoft.Extensions.Logging.Abstractions": "10.0.10"
         }
       },
+      "DeltaZulu.Kql": {
+        "type": "Direct",
+        "requested": "[2.0.0, 2.0.0]",
+        "resolved": "2.0.0",
+        "contentHash": "3Pn++TSbKA+RZLKJ7Wl3Dm88TEspKRyi9dYx3Uu236UP7xAyxIP3AbYxA2Qv/e1YVtO8z4qi2g6zDbBq/wR7Dg==",
+        "dependencies": {
+          "Microsoft.Azure.Kusto.Language": "[12.4.1]"
+        }
+      },
       "DeltaZulu.LocalStream": {
         "type": "Direct",
         "requested": "[1.1.0, )",
@@ -572,6 +593,9 @@
         "dependencies": {
           "System.Reactive": "4.0.0"
         }
+      },
+      "deltazulu.agent.schemametadata": {
+        "type": "Project"
       },
       "deltazulu.pipeline": {
         "type": "Project",

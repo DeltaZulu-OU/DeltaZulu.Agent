@@ -196,7 +196,9 @@
       "deltazulu.agent.filter": {
         "type": "Project",
         "dependencies": {
+          "DeltaZulu.Agent.SchemaMetadata": "[1.0.0, )",
           "DeltaZulu.DurableBuffer": "[1.0.0, )",
+          "DeltaZulu.Kql": "[2.0.0, 2.0.0]",
           "DeltaZulu.LocalStream": "[1.1.0, )",
           "DeltaZulu.Pipeline": "[1.0.0, )",
           "DeltaZulu.Rx.Kql": "[1.0.0, 1.0.0]",
@@ -245,6 +247,15 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "11.0.0",
           "Microsoft.Extensions.Logging.Abstractions": "11.0.0",
           "System.IO.Hashing": "11.0.0"
+        }
+      },
+      "DeltaZulu.Kql": {
+        "type": "CentralTransitive",
+        "requested": "[2.0.0, 2.0.0]",
+        "resolved": "2.0.0",
+        "contentHash": "3Pn++TSbKA+RZLKJ7Wl3Dm88TEspKRyi9dYx3Uu236UP7xAyxIP3AbYxA2Qv/e1YVtO8z4qi2g6zDbBq/wR7Dg==",
+        "dependencies": {
+          "Microsoft.Azure.Kusto.Language": "[12.4.1]"
         }
       },
       "DeltaZulu.Parse": {
@@ -556,7 +567,9 @@
       "deltazulu.agent.filter": {
         "type": "Project",
         "dependencies": {
+          "DeltaZulu.Agent.SchemaMetadata": "[1.0.0, )",
           "DeltaZulu.DurableBuffer": "[1.0.0, )",
+          "DeltaZulu.Kql": "[2.0.0, 2.0.0]",
           "DeltaZulu.LocalStream": "[1.1.0, )",
           "DeltaZulu.Pipeline": "[1.0.0, )",
           "DeltaZulu.Rx.Kql": "[1.0.0, 1.0.0]",
@@ -606,6 +619,15 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "11.0.0",
           "Microsoft.Extensions.Logging.Abstractions": "11.0.0",
           "System.IO.Hashing": "11.0.0"
+        }
+      },
+      "DeltaZulu.Kql": {
+        "type": "CentralTransitive",
+        "requested": "[2.0.0, 2.0.0]",
+        "resolved": "2.0.0",
+        "contentHash": "3Pn++TSbKA+RZLKJ7Wl3Dm88TEspKRyi9dYx3Uu236UP7xAyxIP3AbYxA2Qv/e1YVtO8z4qi2g6zDbBq/wR7Dg==",
+        "dependencies": {
+          "Microsoft.Azure.Kusto.Language": "[12.4.1]"
         }
       },
       "DeltaZulu.Parse": {
