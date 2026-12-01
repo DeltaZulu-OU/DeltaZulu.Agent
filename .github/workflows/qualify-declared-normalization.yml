@@ -66,11 +66,11 @@ jobs:
       - name: Restore packages
         env:
           NuGetPackageSourceCredentials_deltazulu-github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
-        run: dotnet restore --force-evaluate
+        run: dotnet restore --locked-mode
 
-      - name: Capture dependency lock changes
+      - name: Verify dependency locks
         shell: bash
-        run: git diff -- ':(glob)**/packages.lock.json'
+        run: test -z "$(git status --porcelain --untracked-files=all -- ':(glob)**/packages.lock.json')"
 
       - name: Build
         run: dotnet build --configuration Release --no-restore
