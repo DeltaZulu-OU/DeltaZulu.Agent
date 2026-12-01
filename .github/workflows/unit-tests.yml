@@ -15,7 +15,7 @@ on:
       - 'src/**'
       - 'tests/**'
   push:
-    branches: [ main, master, fix/forward-legacy-timestamp-text ]
+    branches: [ main, master ]
     paths:
       - '.github/*.yml'
       - '.github/workflows/*.yml'
