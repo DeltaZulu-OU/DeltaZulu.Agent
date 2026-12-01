@@ -203,6 +203,43 @@ public sealed class ForwarderTests
     }
 
     [TestMethod]
+    [DataRow("2026-01-15T08:09:10")]
+    [DataRow("2026-01-15T08:09:10Z")]
+    [DataRow("2026-01-15T08:09:10.1234567-05:00")]
+    public void ForwarderLegacyJsonTimestampShapedStrings_RemainLiteral(string text)
+    {
+        var record = CreateTestForwardLogRecord() with {
+            Fields = new Dictionary<string, object?> { ["raw"] = text, ["nested"] = new object?[] { text } }
+        };
+        var bytes = new ForwarderDeliveryRecordSerializer().Serialize(record);
+        var restored = JsonSerializer.Deserialize<ForwardLogRecord>(bytes.Span, TestJson.Options)!;
+        var normalized = ForwardFieldValueNormalizer.Normalize(new ForwardLogBatch {
+            BatchId = Guid.NewGuid(), Records = [restored]
+        }).Records[0];
+        Assert.AreEqual(text, normalized.Fields["raw"]);
+        Assert.AreEqual(text, Assert.IsInstanceOfType<IReadOnlyList<object?>>(normalized.Fields["nested"])[0]);
+    }
+
+    [TestMethod]
+    public void ForwarderLegacyJsonCannotDistinguishTypedInstantFromIdenticalText()
+    {
+        // Characterise the existing persisted format: legacy recovery cannot
+        // reconstruct a discarded field type by interpreting a string.
+        var instant = new DateTime(2026, 1, 15, 8, 9, 10, DateTimeKind.Utc).AddTicks(1234567);
+        var text = instant.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        var record = CreateTestForwardLogRecord();
+        var serializer = new ForwarderDeliveryRecordSerializer();
+        var typed = serializer.Serialize(record with { Fields = new Dictionary<string, object?> { ["value"] = instant } });
+        var literal = serializer.Serialize(record with { Fields = new Dictionary<string, object?> { ["value"] = text } });
+        Assert.AreSequenceEqual(typed.ToArray(), literal.ToArray());
+        var restored = JsonSerializer.Deserialize<ForwardLogRecord>(typed.Span, TestJson.Options)!;
+        var normalized = ForwardFieldValueNormalizer.Normalize(new ForwardLogBatch {
+            BatchId = Guid.NewGuid(), Records = [restored]
+        }).Records[0];
+        Assert.AreEqual(text, normalized.Fields["value"]);
+    }
+
+    [TestMethod]
     public void ForwarderDeliveryRecordSerializer_RoundtripsDeliveryId()
     {
         var record = new ForwardLogRecord {
