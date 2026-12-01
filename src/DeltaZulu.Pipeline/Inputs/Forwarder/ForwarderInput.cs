@@ -82,14 +82,7 @@ public sealed class ForwarderInput : ISourceInput
         {
             await using var connection = ForwardConnection.FromAcceptedClient(client);
             var options = new ForwardSessionOptions {
-                BatchHandler = (frameType, batchId, payload, ct) => Task.FromResult(frameType switch {
-                    ForwardFrameType.TypedBatch => PublishTypedBatch(payload, observer, out var errorMessage)
-                        ? new ForwardAckOutcome(0, null)
-                        : new ForwardAckOutcome(1, errorMessage),
-                    // Unparsed bytes for a source parsed at the collector tier -- not this input's job to decode.
-                    ForwardFrameType.RawEnvelope => new ForwardAckOutcome(0, null),
-                    _ => new ForwardAckOutcome(2, $"Unsupported batch frame type {frameType}")
-                })
+                BatchHandler = (frameType, batchId, payload, ct) => Task.FromResult(HandleBatch(frameType, payload, observer))
             };
 
             await using var session = await ForwardSession.AcceptAsync(
@@ -127,6 +120,16 @@ public sealed class ForwarderInput : ISourceInput
         }
     }
 
+    internal ForwardAckOutcome HandleBatch(ForwardFrameType frameType, ReadOnlyMemory<byte> payload, IObserver<SourceEvent> observer) =>
+        frameType switch {
+            ForwardFrameType.TypedBatch => PublishTypedBatch(payload, observer, out var errorMessage)
+                ? new ForwardAckOutcome(0, null)
+                : new ForwardAckOutcome(1, errorMessage),
+            // This input has no durable raw-envelope handler. Never claim commitment.
+            ForwardFrameType.RawEnvelope => new ForwardAckOutcome(2, "Raw envelope ingestion is not supported by this input."),
+            _ => new ForwardAckOutcome(2, $"Unsupported batch frame type {frameType}")
+        };
+
     private bool PublishTypedBatch(ReadOnlyMemory<byte> payload, IObserver<SourceEvent> observer, out string errorMessage)
     {
         try
@@ -161,7 +164,8 @@ public sealed class ForwarderInput : ISourceInput
             Hostname = record.Hostname ?? record.AgentId,
             IngestedAt = DateTimeOffset.UtcNow,
             ParserName = nameof(ForwarderInput),
-            RawPreserved = true,
+            // The input has no proof of original raw evidence in this record.
+            RawPreserved = false,
             Properties = new Dictionary<string, object?> {
                 ["forwarder"] = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) {
                     ["deliveryID"] = record.DeliveryId,

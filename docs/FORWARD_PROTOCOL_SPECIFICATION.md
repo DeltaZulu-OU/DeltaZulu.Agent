@@ -637,6 +637,15 @@ in the batch envelope.
 
 ### 10.3 Field value encoding
 
+The table describes the previously integrated Forward source (the Agent package
+must be requalified against current Forward). The candidate C03 codec adds
+a separate tag 10 for canonical Int32, rather than widening it to Int64.
+DEC-0039 requires direct adoption of the qualified current codec without
+legacy readers or mixed-version support. Collection absence and sparse
+conversion-loss provenance are separate under DEC-0003 and CON-0015.
+
+
+
 `Fields` values are restricted, after normalization, to exactly ten KQL
 scalar types plus dynamic maps, dynamic arrays, and null — never an
 upstream producer's internal event-object model. Each value is written
@@ -649,7 +658,7 @@ as either MessagePack `nil`, or a 2-element MessagePack array
 | `1` | `long` | MessagePack int |
 | `2` | `double` | MessagePack float |
 | `3` | `string` | MessagePack string |
-| `4` | `DateTimeOffset` | MessagePack string, ISO 8601 round-trip (`"o"`) format |
+| `4` | UTC `DateTime` | MessagePack string, seven fractional digits and explicit numeric offset; canonical writer uses +00:00 |
 | `5` | `TimeSpan` | MessagePack int — `Ticks` (100-nanosecond units) |
 | `6` | `Guid` | MessagePack string, `"D"` format (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`) — **note this is the standard hyphenated string form, unlike the raw 16-byte non-standard layout used for frame-level `Guid` fields in §4** |
 | `7` | `decimal` | MessagePack string, invariant-culture decimal literal |
@@ -658,7 +667,7 @@ as either MessagePack `nil`, or a 2-element MessagePack array
 
 This explicit tagging exists because plain/"typeless" MessagePack
 inference is lossy at the boundary of an `object`-typed field —
-`DateTimeOffset` and `decimal`, notably, would otherwise both decode as
+`DateTime` and `decimal`, notably, would otherwise both decode as
 ambiguous strings with no way to tell them apart or from a plain string
 field.
 
@@ -676,14 +685,16 @@ outside the ten-type-plus-dynamic-container-plus-null set:
 | `ulong` | `long` (checked cast — **throws if the value exceeds `long.MaxValue`**) |
 | `double`, `float` | `double` (widened) |
 | `string` | `string` (unchanged) |
-| `DateTimeOffset` | `DateTimeOffset` (unchanged) |
-| `DateTime` | `DateTimeOffset` — `Local` kind converts with its offset; any other kind (`Utc`, `Unspecified`) is treated as UTC |
+| `DateTimeOffset` | UTC `DateTime`, preserving the instant and ticks |
+| `DateTime` | UTC `DateTime`; accept UTC and unambiguous in-range local instants, reject unspecified, ambiguous, invalid and out-of-range values |
 | `TimeSpan` | `TimeSpan` (unchanged) |
 | `Guid` | `Guid` (unchanged) |
 | `decimal` | `decimal` (unchanged) |
 | `IReadOnlyDictionary<string, object?>` | recursively normalized map |
 | any other `IEnumerable` (except `string`) | recursively normalized array |
 | anything else | rejected — `NotSupportedException` |
+
+At the schema-aware producer boundary, record declared conversion failures as typed nulls with their loss reason and retain narrowed values with explicit provenance. Do not infer declared types. The codec rejects unsupported or invalid carriers that reach it.
 
 A conforming encoder MUST reject a field value it cannot normalize to
 this set rather than pass it through, coerce it to a string, or drop it

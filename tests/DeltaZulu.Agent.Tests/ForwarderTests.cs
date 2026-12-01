@@ -261,6 +261,17 @@ public sealed class ForwarderTests
     }
 
     [TestMethod]
+    public void ForwarderInput_RawEnvelopeReturnsNonCommittedOutcomeWithoutPublishing()
+    {
+        var input = new ForwarderInput(new ForwarderInputConfiguration());
+        var published = 0;
+        var observer = System.Reactive.Observer.Create<SourceEvent>(_ => published++);
+        var outcome = input.HandleBatch(ForwardFrameType.RawEnvelope, new byte[] { 1, 2, 3 }, observer);
+        Assert.IsFalse(outcome.Committed);
+        Assert.AreEqual(0, published);
+    }
+
+    [TestMethod]
     public void ForwarderInput_ToSourceEvent_AddsNestedForwarderMetadata()
     {
         var createdAt = DateTimeOffset.Parse("2026-07-02T07:21:49.4311395+00:00");
@@ -278,6 +289,7 @@ public sealed class ForwarderTests
         var method = typeof(ForwarderInput).GetMethod("ToSourceEvent", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
         Assert.IsNotNull(method);
         var sourceEvent = Assert.IsInstanceOfType<SourceEvent>(method.Invoke(null, [forwardRecord]));
+        Assert.IsFalse(sourceEvent.Metadata.RawPreserved);
         var metadata = sourceEvent.Metadata.ToDictionary();
 
         Assert.IsFalse(metadata.ContainsKey("forwarder.deliveryId"));
