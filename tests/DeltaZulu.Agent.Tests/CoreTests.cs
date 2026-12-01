@@ -39,7 +39,8 @@ public sealed class CoreTests
             ["drop"] = null
         });
 
-        Assert.AreEqual(42, result["KEEP"]);
+        Assert.AreEqual(42, result["keep"]);
+        Assert.IsFalse(result.ContainsKey("KEEP"));
         Assert.IsFalse(result.ContainsKey("drop"));
     }
 
