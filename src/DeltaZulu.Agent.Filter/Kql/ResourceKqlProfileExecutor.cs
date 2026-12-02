@@ -146,11 +146,12 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 : profile.Filter.Query;
             string normalizedQuery;
             DeclaredFieldNormalizer normalizer;
-            var directPassThrough = string.Equals(originalQuery.Trim(), inputTableName, StringComparison.Ordinal);
+            QueryFieldLineage lineage;
             try
             {
                 normalizer = new DeclaredFieldNormalizer(SchemaTextParser.Parse(inputTableName, profile.Input.Schema, profile.Resource.Family));
                 normalizedQuery = NormalizeQueryForRxKql(originalQuery, inputTableName, observableName);
+                lineage = QueryFieldLineage.Compile(normalizedQuery, observableName);
             }
             catch (Exception ex)
             {
@@ -175,7 +176,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 // Otherwise synchronous or finite sources can complete the Subject before the hub sees events.
                 var hub = KqlNodeHub.FromFiles(
                     kqlRows,
-                    kqlOutput => OnKqlOutput(kqlOutput, profile, observer, capturedSource, directPassThrough),
+                    kqlOutput => OnKqlOutput(kqlOutput, profile, observer, capturedSource, lineage),
                     observableName,
                     queryPath);
 
@@ -565,24 +566,44 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
 
     private static bool IsKqlIdentifierCharacter(char value) => char.IsLetterOrDigit(value) || value == '_';
 
-    private static void OnKqlOutput(KqlOutput kqlOutput, ResourceProfile profile, IObserver<ResourceOutputRecord> output, SourceEvent? sourceEvent, bool directPassThrough)
+    private static void OnKqlOutput(KqlOutput kqlOutput, ResourceProfile profile, IObserver<ResourceOutputRecord> output, SourceEvent? sourceEvent, QueryFieldLineage lineage)
     {
         try
         {
             var projected = kqlOutput.Output.ToDictionary(k => k.Key, v => (object?)v.Value, StringComparer.Ordinal);
             var record = ResourceOutputRecord.FromKqlProjection(projected, profile.Id, profile.Version, sourceEvent?.Metadata, sourceEvent);
-            if (directPassThrough && sourceEvent?.ConversionLosses is { } losses)
+            if (lineage.Supported && sourceEvent is not null)
             {
-                // RxKql omits nulls from its input dictionary. For a bare table
-                // query, restore original explicit nulls without manufacturing
-                // a value or attributing a loss to a computed column.
                 var fields = new Dictionary<string, object?>(record.Event, StringComparer.Ordinal);
+                var losses = sourceEvent.ConversionLosses is null ? null : new Dictionary<string, ForwardConversionLoss>(StringComparer.Ordinal);
+                var reasons = sourceEvent.NullReasons is null ? null : new Dictionary<string, ForwardNullReason>(StringComparer.Ordinal);
                 foreach (var field in sourceEvent.Fields)
                 {
-                    if (field.Value is null)
-                        fields.TryAdd(field.Key, null);
+                    foreach (var name in lineage.OutputsFor(field.Key))
+                    {
+                        if (name is "_metadata" or "enrichment")
+                            continue;
+                        if (field.Value is null)
+                            fields.TryAdd(name, null);
+                        if (fields.TryGetValue(name, out var value) && Equals(value, field.Value) &&
+                            sourceEvent.ConversionLosses?.TryGetValue(field.Key, out var loss) == true)
+                            losses![name] = loss;
+                    }
                 }
-                record = record with { Event = fields, ConversionLosses = losses, NullReasons = sourceEvent.NullReasons };
+                if (sourceEvent.NullReasons is not null)
+                {
+                    foreach (var reason in sourceEvent.NullReasons)
+                    {
+                        foreach (var name in lineage.OutputsFor(reason.Key))
+                        {
+                            if (name is "_metadata" or "enrichment")
+                                continue;
+                            if (!fields.TryGetValue(name, out var value) || value is null)
+                                reasons![name] = reason.Value;
+                        }
+                    }
+                }
+                record = record with { Event = fields, ConversionLosses = losses, NullReasons = reasons };
             }
             output.OnNext(record);
         }
