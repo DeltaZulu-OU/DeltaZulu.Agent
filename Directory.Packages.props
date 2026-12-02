@@ -1,7 +1,7 @@
 <Project>
   <ItemGroup>
     <PackageVersion Include="DeltaZulu.Kql" Version="[2.0.0]" />
-    <PackageVersion Include="CsvHelper" Version="33.1.0" />
+    <PackageVersion Include="CsvHelper" Version="34.1.0" />
     <PackageVersion Include="DeltaZulu.DurableBuffer" Version="1.0.0" />
     <PackageVersion Include="DeltaZulu.Forward" Version="[0.3.2]" />
     <PackageVersion Include="DeltaZulu.LocalStream" Version="1.1.0" />

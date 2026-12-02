@@ -61,18 +61,21 @@ public sealed class CsvFileInput : ISourceInput
         {
             await using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var reader = new StreamReader(stream);
-            using var csv = new CsvReader(reader, CultureInfo.InvariantCulture);
+            using var csv = CsvReader.Create(reader, new CsvReaderOptions {
+                Separator = ',',
+                MalformedData = CsvMalformedDataHandling.Throw,
+                MissingField = CsvMissingFieldHandling.Throw
+            }, leaveOpen: true);
 
-            await csv.ReadAsync().ConfigureAwait(false);
-            csv.ReadHeader();
-            var headers = csv.HeaderRecord ?? [];
-            while (await csv.ReadAsync().ConfigureAwait(false))
+            await csv.ReadHeaderAsync(cancellationToken).ConfigureAwait(false);
+            var headers = csv.Headers;
+            while (await csv.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var fields = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
                 foreach (var header in headers)
                 {
-                    fields[header] = Coerce(csv.GetField(header));
+                    fields[header] = Coerce(csv.GetString(header));
                 }
 
                 var metadata = new ResourceMetadata {
