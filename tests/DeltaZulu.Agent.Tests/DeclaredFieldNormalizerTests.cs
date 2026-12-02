@@ -63,6 +63,31 @@ public sealed class DeclaredFieldNormalizerTests
     }
 
     [TestMethod]
+    public void Execute_ProjectionDistinguishesExplicitNullFromEmptyStrings()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.null-projection",
+            Input = new ResourceInputContract { Table = "Source", Schema = "empty:long,blank:string,bad:int" },
+            Filter = new ResourceFilter { Query = "Source | project renamed = empty, blank, bad = \"\", computed = \"\"" }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["empty"] = null, ["blank"] = "", ["bad"] = "invalid"
+        });
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
+        Assert.IsNull(wire.Fields["renamed"]);
+        Assert.AreEqual("", wire.Fields["blank"]);
+        Assert.AreEqual("", wire.Fields["bad"]);
+        Assert.AreEqual("", wire.Fields["computed"]);
+        Assert.IsFalse(wire.Fields.ContainsKey("empty"));
+        Assert.IsNotNull(wire.ConversionLosses);
+        Assert.HasCount(0, wire.ConversionLosses);
+    }
+
+    [TestMethod]
     public void Normalize_UsesDeclaredTypesAndSeparateLosses()
     {
         var schema = SchemaTextParser.Parse("Source", "a:long,A:string,instant:datetime,narrow:real,bad:int,missing:long,empty:long", "test");

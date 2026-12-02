@@ -581,10 +581,14 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 {
                     foreach (var name in lineage.OutputsFor(field.Key))
                     {
-                        if (name is "_metadata" or "enrichment")
+                        if (name.Equals("_metadata", StringComparison.OrdinalIgnoreCase) ||
+                            name.Equals("enrichment", StringComparison.OrdinalIgnoreCase))
                             continue;
+                        // RxKql's ScalarProperty maps null and missing fields to
+                        // an empty string. Only a proven direct reference to an
+                        // explicit source null may restore that null.
                         if (field.Value is null)
-                            fields.TryAdd(name, null);
+                            fields[name] = null;
                         if (fields.TryGetValue(name, out var value) && Equals(value, field.Value) &&
                             sourceEvent.ConversionLosses?.TryGetValue(field.Key, out var loss) == true)
                             losses![name] = loss;
@@ -596,7 +600,8 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                     {
                         foreach (var name in lineage.OutputsFor(reason.Key))
                         {
-                            if (name is "_metadata" or "enrichment")
+                            if (name.Equals("_metadata", StringComparison.OrdinalIgnoreCase) ||
+                                name.Equals("enrichment", StringComparison.OrdinalIgnoreCase))
                                 continue;
                             if (!fields.TryGetValue(name, out var value) || value is null)
                                 reasons![name] = reason.Value;
