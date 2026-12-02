@@ -37,6 +37,32 @@ public sealed class DeclaredFieldNormalizerTests
     }
 
     [TestMethod]
+    public void Execute_ProjectionPreservesOnlyDirectFieldProvenance()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.projection",
+            Input = new ResourceInputContract { Table = "Source", Schema = "good:long,bad:int,literal:string" },
+            Filter = new ResourceFilter { Query = "Source | where good > 0 | project renamed = bad, good, literal, computed = good + 1" }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["good"] = 42, ["bad"] = "42", ["literal"] = "0042"
+        });
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
+        Assert.IsNull(wire.Fields["renamed"]);
+        Assert.AreEqual("Unrepresentable", wire.ConversionLosses!["renamed"].Reason);
+        Assert.AreEqual("int", wire.ConversionLosses["renamed"].DeclaredType);
+        Assert.HasCount(1, wire.ConversionLosses);
+        Assert.IsFalse(wire.Fields.ContainsKey("bad"));
+        Assert.AreEqual(42L, wire.Fields["good"]);
+        Assert.AreEqual("0042", wire.Fields["literal"]);
+        Assert.AreEqual(43L, Convert.ToInt64(wire.Fields["computed"]));
+    }
+
+    [TestMethod]
     public void Normalize_UsesDeclaredTypesAndSeparateLosses()
     {
         var schema = SchemaTextParser.Parse("Source", "a:long,A:string,instant:datetime,narrow:real,bad:int,missing:long,empty:long", "test");
