@@ -15,7 +15,7 @@ on:
       - 'src/**'
       - 'tests/**'
   push:
-    branches: [ main, master ]
+    branches: [ main, master, 'build/update-csv-and-editor-dependencies' ]
     paths:
       - '.github/*.yml'
       - '.github/workflows/*.yml'
