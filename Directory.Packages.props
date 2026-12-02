@@ -24,7 +24,7 @@
     <PackageVersion Include="System.Reactive" Version="7.0.0" />
     <PackageVersion Include="System.Runtime.Caching" Version="11.0.0" />
     <PackageVersion Include="Terminal.Gui" Version="2.6.0" />
-    <PackageVersion Include="Terminal.Gui.Editor" Version="2.5.8-develop.1" />
+    <PackageVersion Include="Terminal.Gui.Editor" Version="2.5.8-develop.7" />
     <PackageVersion Include="Tx.Windows" Version="3.0.6" />
     <PackageVersion Include="Tx.Windows.Logs" Version="3.0.3" />
     <PackageVersion Include="YamlDotNet" Version="18.1.0" />
