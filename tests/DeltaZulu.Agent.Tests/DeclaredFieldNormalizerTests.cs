@@ -88,6 +88,38 @@ public sealed class DeclaredFieldNormalizerTests
     }
 
     [TestMethod]
+    [DataRow("Source | where isnull(bad)", true)]
+    [DataRow("Source | where isnotnull(bad)", false)]
+    [DataRow("Source | where isnull(absent)", true)]
+    [DataRow("Source | where isnull(blank)", false)]
+    [DataRow("Source | where isnotnull(blank)", true)]
+    [DataRow("Source | where isnull(space)", false)]
+    [DataRow("Source | where isnotnull(space)", true)]
+    [DataRow("Source | where isempty(blank)", true)]
+    [DataRow("Source | where isempty(space)", false)]
+    [DataRow("Source | where isnull(narrow)", false)]
+    [DataRow("Source | project alias = bad, blank | where isnotnull(blank) and isnull(alias)", true)]
+    [DataRow("Source | extend alias = bad | project alias, blank | where isnotnull(blank) and isnull(alias)", true)]
+    public void Execute_NullPredicatesRespectDeclaredScalarTypes(string query, bool expectedMatch)
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.null-predicates",
+            Input = new ResourceInputContract {
+                Table = "Source",
+                Schema = "bad:int,absent:long,blank:string,space:string,narrow:real"
+            },
+            Filter = new ResourceFilter { Query = query }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["bad"] = "invalid", ["blank"] = "", ["space"] = " ", ["narrow"] = long.MaxValue
+        });
+        var rows = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait();
+        Assert.HasCount(expectedMatch ? 1 : 0, rows);
+    }
+
+    [TestMethod]
     public void Normalize_UsesDeclaredTypesAndSeparateLosses()
     {
         var schema = SchemaTextParser.Parse("Source", "a:long,A:string,instant:datetime,narrow:real,bad:int,missing:long,empty:long", "test");
