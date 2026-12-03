@@ -1,6 +1,7 @@
 using DeltaZulu.Agent.SchemaMetadata;
 using DeltaZulu.Kql;
 using DeltaZulu.Pipeline.Core.Events;
+using DeltaZulu.Pipeline.Core.Profiles;
 using Kusto.Language.Symbols;
 
 namespace DeltaZulu.Agent.Filter.Kql;
@@ -22,6 +23,36 @@ public sealed class DeclaredFieldNormalizer
             if (!_types.TryAdd(field.Name, type))
                 throw new ArgumentException($"Duplicate declared field: {field.Name}", nameof(schema));
         }
+    }
+
+    /// <summary>Combine the applicable native declaration with receiving fields.
+    /// A profile can extend, but cannot reinterpret, the native field contract.</summary>
+    internal static DeclaredFieldNormalizer ForProfile(string table, ResourceProfile profile)
+    {
+        var receiving = new DeclaredFieldNormalizer(
+            SchemaTextParser.Parse(table, profile.Input.Schema, profile.Resource.Family));
+        var nativeSchema = YamlResourceProfileLoader.DefaultInputSchema(profile.Resource.Family);
+        if (string.IsNullOrEmpty(nativeSchema))
+            return receiving;
+
+        var native = new DeclaredFieldNormalizer(
+            SchemaTextParser.Parse(table, nativeSchema, profile.Resource.Family));
+        foreach (var field in native._types)
+        {
+            if (receiving._types.TryGetValue(field.Key, out var requested))
+            {
+                if (!StringComparer.Ordinal.Equals(requested.Name, field.Value.Name))
+                    throw new ArgumentException(
+                        $"Field '{field.Key}' has native type '{field.Value.Name}', but the receiving schema declares '{requested.Name}'.",
+                        nameof(profile));
+            }
+            else
+            {
+                receiving._types.Add(field.Key, field.Value);
+            }
+        }
+
+        return receiving;
     }
 
     public string GetDeclaredType(string field) => _types[field].Name;

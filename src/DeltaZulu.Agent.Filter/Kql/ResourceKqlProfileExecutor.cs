@@ -4,7 +4,6 @@ using System.Reactive.Kql.CustomTypes;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Text;
-using DeltaZulu.Agent.SchemaMetadata;
 using DeltaZulu.Forward;
 using DeltaZulu.Pipeline.Core.Abstractions;
 using DeltaZulu.Pipeline.Core.Events;
@@ -149,7 +148,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
             QueryFieldLineage lineage;
             try
             {
-                normalizer = new DeclaredFieldNormalizer(SchemaTextParser.Parse(inputTableName, profile.Input.Schema, profile.Resource.Family));
+                normalizer = DeclaredFieldNormalizer.ForProfile(inputTableName, profile);
                 normalizedQuery = NormalizeQueryForRxKql(originalQuery, inputTableName, observableName);
                 lineage = QueryFieldLineage.Compile(normalizedQuery, observableName);
             }

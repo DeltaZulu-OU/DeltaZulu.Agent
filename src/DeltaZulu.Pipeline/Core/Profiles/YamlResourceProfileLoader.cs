@@ -84,7 +84,7 @@ public sealed class YamlResourceProfileLoader
             ["syslog"] = "LinuxSyslog.Native"
         };
 
-    internal static string DefaultInputSchema(string family) =>
+    public static string DefaultInputSchema(string family) =>
         NativeSchemas.TryGetValue(family, out var schema) ? schema : string.Empty;
 
     internal static bool IsKnownNativeSchema(string schema) =>
