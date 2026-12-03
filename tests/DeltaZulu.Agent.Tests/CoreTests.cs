@@ -32,7 +32,7 @@ public sealed class CoreTests
     }
 
     [TestMethod]
-    public void ToKqlDictionary_DropsNullValuesAndKeepsNonNullValues()
+    public void ToKqlDictionary_PreservesExplicitNullAndCaseSensitiveKeys()
     {
         var result = DictionaryCoercion.ToKqlDictionary(new Dictionary<string, object?> {
             ["keep"] = 42,
@@ -41,7 +41,9 @@ public sealed class CoreTests
 
         Assert.AreEqual(42, result["keep"]);
         Assert.IsFalse(result.ContainsKey("KEEP"));
-        Assert.IsFalse(result.ContainsKey("drop"));
+        Assert.IsTrue(result.ContainsKey("drop"));
+        Assert.IsNull(result["drop"]);
+        Assert.IsFalse(result.ContainsKey("missing"));
     }
 
     public TestContext TestContext { get; set; }

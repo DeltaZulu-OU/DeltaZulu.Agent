@@ -91,6 +91,13 @@ public sealed class DeclaredFieldNormalizerTests
     [DataRow("Source | where isnull(bad)", true)]
     [DataRow("Source | where isnotnull(bad)", false)]
     [DataRow("Source | where isnull(absent)", true)]
+    [DataRow("Source | where isnotnull(absent)", false)]
+    [DataRow("Source | where absent > 0", false)]
+    [DataRow("Source | where bad == absent", false)]
+    [DataRow("Source | where isnull(missingText)", false)]
+    [DataRow("Source | where isempty(missingText)", true)]
+    [DataRow("Source | where isnull(nullText)", false)]
+    [DataRow("Source | where isempty(nullText)", true)]
     [DataRow("Source | where isnull(blank)", false)]
     [DataRow("Source | where isnotnull(blank)", true)]
     [DataRow("Source | where isnull(space)", false)]
@@ -107,16 +114,42 @@ public sealed class DeclaredFieldNormalizerTests
             Id = "test.null-predicates",
             Input = new ResourceInputContract {
                 Table = "Source",
-                Schema = "bad:int,absent:long,blank:string,space:string,narrow:real"
+                Schema = "bad:int,absent:long,blank:string,space:string,narrow:real,missingText:string,nullText:string"
             },
             Filter = new ResourceFilter { Query = query }
         };
         var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
-            ["bad"] = "invalid", ["blank"] = "", ["space"] = " ", ["narrow"] = long.MaxValue
+            ["bad"] = "invalid", ["blank"] = "", ["space"] = " ", ["narrow"] = long.MaxValue, ["nullText"] = null
         });
         var rows = executor.Execute(Observable.Return(source), profile)
             .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait();
         Assert.HasCount(expectedMatch ? 1 : 0, rows);
+    }
+
+    [TestMethod]
+    [DataRow("Source | where isnull(absent) and isempty(missingText)", "present", "nullText")]
+    [DataRow("Source | project kept = present, empty = nullText, missingNumber = absent, missingString = missingText", "kept", "empty")]
+    public void Execute_QueryDefaultsDoNotFabricateSourceFacts(string query, string presentName, string nullName)
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.query-defaults",
+            Input = new ResourceInputContract {
+                Table = "Source", Schema = "present:long,absent:long,missingText:string,nullText:string"
+            },
+            Filter = new ResourceFilter { Query = query }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["present"] = 7L, ["nullText"] = null
+        });
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        Assert.AreEqual(7L, result.Event[presentName]);
+        Assert.IsTrue(result.Event.ContainsKey(nullName));
+        Assert.IsNull(result.Event[nullName]);
+        foreach (var name in new[] { "absent", "missingText", "missingNumber", "missingString" })
+            Assert.IsFalse(result.Event.ContainsKey(name), name);
+        Assert.HasCount(2, source.Fields);
     }
 
     [TestMethod]

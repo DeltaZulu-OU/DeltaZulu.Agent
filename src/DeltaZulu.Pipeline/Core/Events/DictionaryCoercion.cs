@@ -39,10 +39,9 @@ public static class DictionaryCoercion
         var result = new Dictionary<string, object>(source.Count, StringComparer.Ordinal);
         foreach (var field in source)
         {
-            if (field.Value is not null)
-            {
-                result[field.Key] = field.Value;
-            }
+            // RxKql's legacy object dictionary signature accepts null at runtime.
+            // Preserve explicit null rather than converting it into a missing key.
+            result[field.Key] = field.Value!;
         }
 
         return result;

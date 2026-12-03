@@ -176,7 +176,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 // Otherwise synchronous or finite sources can complete the Subject before the hub sees events.
                 var hub = KqlNodeHub.FromFiles(
                     kqlRows,
-                    kqlOutput => OnKqlOutput(kqlOutput, profile, observer, capturedSource, lineage),
+                    kqlOutput => OnKqlOutput(kqlOutput, profile, observer, capturedSource, lineage, normalizer),
                     observableName,
                     queryPath);
 
@@ -214,7 +214,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 var sourceSubscription = source.Select(sourceEvent => NormalizeSource(sourceEvent, normalizer)).Subscribe(
                     sourceEvent => {
                         Interlocked.Exchange(ref capturedSource, sourceEvent);
-                        TryNotifyKqlRows(kqlRows, rows => rows.OnNext(DictionaryCoercion.ToKqlDictionary(sourceEvent.ToKqlRow())));
+                        TryNotifyKqlRows(kqlRows, rows => rows.OnNext(normalizer.CreateQueryRow(sourceEvent.ToKqlRow())));
                     },
                     error => {
                         // Notify `observer` first: Rx's Subscribe(onNext, onError, onCompleted)
@@ -566,11 +566,23 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
 
     private static bool IsKqlIdentifierCharacter(char value) => char.IsLetterOrDigit(value) || value == '_';
 
-    private static void OnKqlOutput(KqlOutput kqlOutput, ResourceProfile profile, IObserver<ResourceOutputRecord> output, SourceEvent? sourceEvent, QueryFieldLineage lineage)
+    private static void OnKqlOutput(KqlOutput kqlOutput, ResourceProfile profile, IObserver<ResourceOutputRecord> output, SourceEvent? sourceEvent, QueryFieldLineage lineage, DeclaredFieldNormalizer normalizer)
     {
         try
         {
             var projected = kqlOutput.Output.ToDictionary(k => k.Key, v => (object?)v.Value, StringComparer.Ordinal);
+            if (lineage.Supported && sourceEvent is not null)
+            {
+                var sourceRow = sourceEvent.ToKqlRow();
+                // Query-only defaults are not newly collected facts. Remove direct
+                // references to declared but absent source fields, including aliases.
+                foreach (var name in projected.Keys.ToArray())
+                {
+                    var original = lineage.SourceFor(name);
+                    if (original is not null && normalizer.IsDeclared(original) && !sourceRow.ContainsKey(original))
+                        projected.Remove(name);
+                }
+            }
             var record = ResourceOutputRecord.FromKqlProjection(projected, profile.Id, profile.Version, sourceEvent?.Metadata, sourceEvent);
             if (lineage.Supported && sourceEvent is not null)
             {
@@ -584,9 +596,8 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                         if (name.Equals("_metadata", StringComparison.OrdinalIgnoreCase) ||
                             name.Equals("enrichment", StringComparison.OrdinalIgnoreCase))
                             continue;
-                        // RxKql's ScalarProperty maps null and missing fields to
-                        // an empty string. Only a proven direct reference to an
-                        // explicit source null may restore that null.
+                        // A direct reference retains the source null, including
+                        // declared strings evaluated as empty only inside KQL.
                         if (field.Value is null)
                             fields[name] = null;
                         if (fields.TryGetValue(name, out var value) && Equals(value, field.Value) &&

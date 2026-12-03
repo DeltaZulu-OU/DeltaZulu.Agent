@@ -1,5 +1,6 @@
 using DeltaZulu.Agent.SchemaMetadata;
 using DeltaZulu.Kql;
+using DeltaZulu.Pipeline.Core.Events;
 using Kusto.Language.Symbols;
 
 namespace DeltaZulu.Agent.Filter.Kql;
@@ -24,6 +25,21 @@ public sealed class DeclaredFieldNormalizer
     }
 
     public string GetDeclaredType(string field) => _types[field].Name;
+
+    /// <summary>Materialize declared scalar defaults for evaluation only.
+    /// The original source row and its loss/absence maps remain unchanged.</summary>
+    internal IDictionary<string, object> CreateQueryRow(IDictionary<string, object?> sourceRow)
+    {
+        var row = DictionaryCoercion.ToKqlDictionary(sourceRow);
+        foreach (var field in _types)
+        {
+            if (!row.TryGetValue(field.Key, out var value) || value is null)
+                row[field.Key] = field.Value.Name == "string" ? string.Empty : null!;
+        }
+        return row;
+    }
+
+    internal bool IsDeclared(string field) => _types.ContainsKey(field);
 
     public (IReadOnlyDictionary<string, object?> Fields, IReadOnlyDictionary<string, KqlLossReason> Losses)
         Normalize(IReadOnlyDictionary<string, object?> fields)
