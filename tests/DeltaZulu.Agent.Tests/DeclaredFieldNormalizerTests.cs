@@ -275,6 +275,41 @@ public sealed class DeclaredFieldNormalizerTests
     }
 
     [TestMethod]
+    [DataRow(4624, null, true)]
+    [DataRow(5156, null, false)]
+    [DataRow(5156, 49152, true)]
+    [DataRow(5156, 65535, true)]
+    [DataRow(5156, 49151, false)]
+    public void Execute_DeclaredRangeFilterRetainsOnlyMatchingEvidence(int eventId, int? port, bool expected)
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.numeric-range",
+            Input = new ResourceInputContract { Table = "Source", Schema = "eventId:int,port:int" },
+            Filter = new ResourceFilter {
+                Query = "Source | where eventId != 5156 or port between (49152 .. 65535) | project eventId, port, matches = port between (49152 .. 65535)"
+            }
+        };
+        var fields = new Dictionary<string, object?> { ["eventId"] = eventId };
+        if (port.HasValue)
+            fields.Add("port", port.Value);
+        var source = new SourceEvent(new ResourceMetadata(), fields);
+        var results = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait();
+        Assert.HasCount(expected ? 1 : 0, results);
+        if (!expected)
+            return;
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(results.Single())));
+        Assert.AreEqual(eventId, wire.Fields["eventId"]);
+        Assert.AreEqual(port.HasValue, wire.Fields.ContainsKey("port"));
+        if (port.HasValue)
+            Assert.AreEqual(port.Value, wire.Fields["port"]);
+        Assert.AreEqual(port.HasValue ? (object)true : null, wire.Fields["matches"]);
+        Assert.HasCount(0, wire.ConversionLosses!);
+    }
+
+    [TestMethod]
     public void Normalize_UsesDeclaredTypesAndSeparateLosses()
     {
         var schema = SchemaTextParser.Parse("Source", "a:long,A:string,instant:datetime,narrow:real,bad:int,missing:long,empty:long", "test");
