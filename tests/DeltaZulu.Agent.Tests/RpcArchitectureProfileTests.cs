@@ -40,10 +40,10 @@ public sealed class RpcArchitectureProfileTests
         Assert.Contains("ApplicationName in~", profile);
         Assert.Contains("Application_Name in~", profile);
         Assert.Contains("['Application Name'] in~", profile);
-        Assert.Contains("DestPort between (49152 .. 65535)", profile);
-        Assert.Contains("DestinationPort between (49152 .. 65535)", profile);
-        Assert.Contains("Destination_Port between (49152 .. 65535)", profile);
-        Assert.Contains("['Destination Port'] between (49152 .. 65535)", profile);
+        Assert.Contains("toint(DestPort) between (49152 .. 65535)", profile);
+        Assert.Contains("toint(DestinationPort) between (49152 .. 65535)", profile);
+        Assert.Contains("toint(Destination_Port) between (49152 .. 65535)", profile);
+        Assert.Contains("toint(['Destination Port']) between (49152 .. 65535)", profile);
     }
 
 

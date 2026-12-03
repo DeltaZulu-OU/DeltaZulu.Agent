@@ -8,7 +8,7 @@ filter:
   query: |
     EventLog
     | where source =~ "Microsoft-Windows-PowerShell/Operational"
-    | where EventID == 4104 // 1. Only ScriptBlock logging included
+    | where EventId == 4104 // 1. Only ScriptBlock logging included
     // 2. Filter out Local System (S-1-5-18) and Local Service (S-1-5-19) accounts
     | where UserName !in ('S-1-5-18', 'S-1-5-19') and TargetLogonId !in ('S-1-5-18', 'S-1-5-19')
     // 3. The Windows input exposes named EventData elements as source-native fields.
