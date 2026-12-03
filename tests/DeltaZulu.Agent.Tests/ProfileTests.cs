@@ -17,6 +17,41 @@ public sealed class ProfileTests
     }
 
     [TestMethod]
+    [DataRow("eventlog", "WindowsEtw.Native")]
+    [DataRow("etw", "WindowsEventLog.Native")]
+    [DataRow("auditd", "LinuxSyslog.Native")]
+    [DataRow("syslog", "LinuxAuditd.AssembledEvent")]
+    [DataRow("file", "WindowsEventLog.Native")]
+    public void Validate_RejectsNativeSchemaForDifferentResourceFamily(string family, string schema)
+    {
+        var profile = CreateValidProfile();
+        profile.Resource.Family = family;
+        profile.Input.Schema = schema;
+
+        var errors = new ResourceProfileValidator().Validate(profile);
+
+        Assert.IsTrue(errors.Any(error => error.Contains("input.schema", StringComparison.Ordinal)
+            && error.Contains(schema, StringComparison.Ordinal)
+            && error.Contains(family, StringComparison.Ordinal)), string.Join("; ", errors));
+    }
+
+    [TestMethod]
+    [DataRow("eventlog", "WindowsEventLog.Native")]
+    [DataRow("etw", "WindowsEtw.Native")]
+    [DataRow("auditd", "LinuxAuditd.AssembledEvent")]
+    [DataRow("syslog", "LinuxSyslog.Native")]
+    [DataRow("syslog", "RawMessage:string")]
+    [DataRow("file", "RawMessage:string")]
+    public void Validate_AcceptsApplicableNativeOrExplicitSchema(string family, string schema)
+    {
+        var profile = CreateValidProfile();
+        profile.Resource.Family = family;
+        profile.Input.Schema = schema;
+
+        Assert.IsEmpty(new ResourceProfileValidator().Validate(profile));
+    }
+
+    [TestMethod]
     public void Validate_AcceptsProfileWithoutFilterQuery()
     {
         var profile = CreateValidProfile();
