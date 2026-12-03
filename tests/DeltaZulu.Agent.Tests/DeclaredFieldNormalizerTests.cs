@@ -424,6 +424,70 @@ public sealed class DeclaredFieldNormalizerTests
 
 
     [TestMethod]
+    [DataRow(5156, "DestinationPort", "49152", true)]
+    [DataRow(5156, "DestinationPort", "65535", true)]
+    [DataRow(5156, "DestinationPort", "49151", false)]
+    [DataRow(5156, "DestinationPort", "65536", false)]
+    [DataRow(5156, "DestinationPort", "invalid", false)]
+    [DataRow(5156, "DestinationPort", "", false)]
+    [DataRow(5156, "DestPort", "49152", true)]
+    [DataRow(5156, "Destination_Port", "49152", true)]
+    [DataRow(5156, "Destination Port", "49152", true)]
+    [DataRow(5156, "ApplicationPath", @"C:\Windows\System32\services.exe", true)]
+    [DataRow(5156, null, null, false)]
+    [DataRow(4624, null, null, true)]
+    [DataRow(4662, null, null, true)]
+    [DataRow(5157, null, null, false)]
+    public void Execute_ShippedRpcProfileEvaluatesNativeXmlPayload(int eventId, string? name, string? value, bool expectedMatch)
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new YamlResourceProfileLoader().LoadFile(
+            Path.Combine("profiles", "windows", "eventlog", "security-rpc-correlation.yaml"));
+        profile.Enabled = true;
+        var element = name is null ? string.Empty : $"<Data Name='{name}'>{value}</Data>";
+        var xml = $"<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><EventData>{element}</EventData></Event>";
+        var payload = DeltaZulu.Pipeline.Inputs.Windows.WindowsEventLogInput.ExtractNamedEventData(xml);
+        var fields = new Dictionary<string, object?>(payload, StringComparer.Ordinal) {
+            ["EventId"] = eventId, ["RawEvent"] = xml, ["EventData"] = payload
+        };
+        var source = new SourceEvent(new ResourceMetadata { SourceName = "Security", RawPreserved = true }, fields);
+        var results = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait();
+        Assert.HasCount(expectedMatch ? 1 : 0, results);
+        if (!expectedMatch)
+            return;
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(results.Single())));
+        Assert.AreEqual(eventId, wire.Fields["EventId"]);
+        Assert.AreEqual(xml, wire.Fields["RawEvent"]);
+        if (name is not null)
+            Assert.AreEqual(value, wire.Fields[name]);
+    }
+
+    [TestMethod]
+    [DataRow("powershell-operational.yaml", 4104, true)]
+    [DataRow("powershell-operational.yaml", 4103, false)]
+    [DataRow("powershell-core-operational.yaml", 4104, true)]
+    [DataRow("powershell-core-operational.yaml", 4103, false)]
+    public void Execute_ShippedPowerShellProfileUsesNativeEventId(string file, int eventId, bool expectedMatch)
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new YamlResourceProfileLoader().LoadFile(
+            Path.Combine("profiles", "windows", "eventlog", file));
+        var source = new SourceEvent(new ResourceMetadata { SourceName = profile.Resource.Channel },
+            new Dictionary<string, object?> {
+                ["EventId"] = eventId, ["UserName"] = "S-1-5-21-1-2-3-1001",
+                ["TargetLogonId"] = "0x1234", ["ScriptBlockText"] = "Get-Date",
+                ["Path"] = @"C:\Temp\script.ps1", ["RawEvent"] = "<Event/>"
+            });
+        var results = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait();
+        Assert.HasCount(expectedMatch ? 1 : 0, results);
+        if (expectedMatch)
+            Assert.AreEqual(eventId, results.Single().Event["EventId"]);
+    }
+
+    [TestMethod]
     public void Execute_UndeclaredWindowsPayloadPreservesLexicalValue()
     {
         using var executor = new ResourceKqlProfileExecutor();
