@@ -64,14 +64,99 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Restore packages
+- name: Build isolated RxKql candidate
+        shell: pwsh
+        env:
+          NUGET_PACKAGES: ${{ runner.temp }}/agent-rxkql-qualification-cache
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $revision = '248e508ceaa332bef9db51124eb2ba27eeaae4e5'
+          $source = Join-Path $env:RUNNER_TEMP 'rxkql-qualification'
+          $feed = Join-Path $env:RUNNER_TEMP 'rxkql-candidate-feed'
+          git clone --no-checkout https://github.com/DeltaZulu-OU/RxKql.git $source
+          git -C $source checkout --detach $revision
+          if ((git -C $source rev-parse HEAD) -ne $revision) { throw 'Unexpected RxKql revision' }
+          Push-Location $source
+          try {
+            dotnet restore Source/Rx.Kql/Rx.Kql.csproj --locked-mode
+            if (git status --porcelain -- ':(glob)**/packages.lock.json') { throw 'RxKql restore modified locks' }
+            dotnet pack Source/Rx.Kql/Rx.Kql.csproj --configuration Release --no-restore -p:PackageVersion=1.0.1-qualification.248e508 --output $feed
+          } finally {
+            Pop-Location
+          }
+          $package = Get-Item (Join-Path $feed 'DeltaZulu.Rx.Kql.1.0.1-qualification.248e508.nupkg')
+          Get-FileHash $package.FullName -Algorithm SHA256
+          Add-Content $env:GITHUB_ENV "RXKQL_CANDIDATE_FEED=$feed"
+          Add-Content $env:GITHUB_ENV "NUGET_PACKAGES=$env:NUGET_PACKAGES"
+
+      - name: Restore isolated candidate consumer graph
+        shell: pwsh
         env:
           NuGetPackageSourceCredentials_deltazulu-github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
-        run: dotnet restore --locked-mode
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $props = Get-Content Directory.Packages.props -Raw
+          $original = 'Include="DeltaZulu.Rx.Kql" Version="[1.0.0]"'
+          if (-not $props.Contains($original)) { throw 'Unexpected published RxKql pin' }
+          $props.Replace($original, 'Include="DeltaZulu.Rx.Kql" Version="[1.0.1-qualification.248e508]"') | Set-Content Directory.Packages.props -NoNewline
+          [xml]$config = Get-Content NuGet.config -Raw
+          $source = $config.CreateElement('add')
+          $source.SetAttribute('key', 'rxkql-candidate')
+          $source.SetAttribute('value', $env:RXKQL_CANDIDATE_FEED)
+          $null = $config.configuration.packageSources.AppendChild($source)
+          $mapping = $config.CreateElement('packageSource')
+          $mapping.SetAttribute('key', 'rxkql-candidate')
+          $package = $config.CreateElement('package')
+          $package.SetAttribute('pattern', 'DeltaZulu.Rx.Kql')
+          $null = $mapping.AppendChild($package)
+          $null = $config.configuration.packageSourceMapping.AppendChild($mapping)
+          $config.Save((Join-Path $PWD 'NuGet.config'))
+          dotnet restore DeltaZulu.Agent.slnx --force-evaluate -p:RestoreLockedMode=false
 
-      - name: Verify dependency locks
+      - name: Verify candidate bytes and unchanged unrelated dependency graph
         shell: bash
-        run: test -z "$(git status --porcelain --untracked-files=all -- ':(glob)**/packages.lock.json')"
+        run: |
+          python - <<'PY'
+          import base64, hashlib, json, os, pathlib, subprocess
+          version = "1.0.1-qualification.248e508"
+          package_id = "DeltaZulu.Rx.Kql"
+          archive = pathlib.Path(os.environ["RXKQL_CANDIDATE_FEED"]) / f"{package_id}.{version}.nupkg"
+          installed = pathlib.Path(os.environ["NUGET_PACKAGES"]) / package_id.lower() / version / f"{package_id.lower()}.{version}.nupkg"
+          digest = hashlib.sha512(archive.read_bytes()).digest()
+          assert hashlib.sha512(installed.read_bytes()).digest() == digest, "Installed package differs from candidate archive"
+          expected_hash = base64.b64encode(digest).decode()
+          count = 0
+          paths = subprocess.check_output(["git", "ls-files", ":(glob)**/packages.lock.json"], text=True).splitlines()
+          assert paths, "No committed lockfiles"
+          for path in paths:
+              baseline = json.loads(subprocess.check_output(["git", "show", f"HEAD:{path}"], text=True, encoding="utf-8-sig"))
+              actual = json.loads(pathlib.Path(path).read_text(encoding="utf-8-sig"))
+              for framework, deps in actual["dependencies"].items():
+                  previous = baseline["dependencies"][framework]
+                  if package_id in previous:
+                      entry = deps[package_id]
+                      assert entry["resolved"] == version, (path, framework, entry)
+                      assert entry["contentHash"] == expected_hash, (path, framework, "candidate hash")
+                      assert entry["requested"] == f"[{version}, {version}]", (path, framework, "candidate pin")
+                      assert entry["dependencies"] == previous[package_id]["dependencies"], (path, framework, "candidate dependency graph")
+                      entry.update({key: previous[package_id][key] for key in ("resolved", "contentHash", "requested")})
+                      count += 1
+                  for name, entry in deps.items():
+                      refs = entry.get("dependencies", {})
+                      if package_id in refs:
+                          assert refs[package_id] == f"[{version}, {version}]", (path, framework, name)
+                          refs[package_id] = previous[name]["dependencies"][package_id]
+              assert actual == baseline, f"Unrelated graph change: {path}"
+          assert count > 0, "No candidate consumers"
+          print(f"Verified packed candidate SHA-512 and unchanged unrelated graphs in {count} target graphs")
+          PY
+
+      - name: Verify locked candidate restore
+        env:
+          NuGetPackageSourceCredentials_deltazulu-github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
+        run: dotnet restore DeltaZulu.Agent.slnx --locked-mode
 
       - name: Build
         run: dotnet build --configuration Release --no-restore
