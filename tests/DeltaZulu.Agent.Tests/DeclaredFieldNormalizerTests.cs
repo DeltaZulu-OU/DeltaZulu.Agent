@@ -192,6 +192,33 @@ public sealed class DeclaredFieldNormalizerTests
     }
 
     [TestMethod]
+    public void Execute_ArithmeticAndMembershipPreserveNumericCarriersThroughForward()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.numeric-carriers",
+            Input = new ResourceInputContract {
+                Table = "Source", Schema = "large:long,small:int,one:long,fraction:real"
+            },
+            Filter = new ResourceFilter {
+                Query = "Source | where one !in (fraction) | extend next = large + small, quotient = one / 2, ratio = one / fraction | project large, next, quotient, ratio"
+            }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["large"] = 9007199254740992L, ["small"] = 1, ["one"] = 1L, ["fraction"] = 1.25d
+        });
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
+        Assert.AreEqual(9007199254740992L, wire.Fields["large"]);
+        Assert.AreEqual(9007199254740993L, wire.Fields["next"]);
+        Assert.AreEqual(0L, wire.Fields["quotient"]);
+        Assert.AreEqual(0.8d, wire.Fields["ratio"]);
+        Assert.HasCount(0, wire.ConversionLosses!);
+    }
+
+    [TestMethod]
     public void Normalize_UsesDeclaredTypesAndSeparateLosses()
     {
         var schema = SchemaTextParser.Parse("Source", "a:long,A:string,instant:datetime,narrow:real,bad:int,missing:long,empty:long", "test");
