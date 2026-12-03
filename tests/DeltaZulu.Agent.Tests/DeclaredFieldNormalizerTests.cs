@@ -88,6 +88,13 @@ public sealed class DeclaredFieldNormalizerTests
     }
 
     [TestMethod]
+    [DataRow("Source | where not(bad > 0)", false)]
+    [DataRow("Source | where (bad > 0) or (narrow > 0)", true)]
+    [DataRow("Source | where (bad > 0) or (narrow < 0)", false)]
+    [DataRow("Source | where (bad > 0) and (narrow > 0)", false)]
+    [DataRow("Source | where not((bad > 0) and (narrow < 0))", true)]
+    [DataRow("Source | extend unknown = bad > 0 | project unknown | where isnull(unknown)", true)]
+    [DataRow("Source | extend unknown = bad > 0 | project unknown | where not(unknown)", false)]
     [DataRow("Source | where isnull(bad)", true)]
     [DataRow("Source | where isnotnull(bad)", false)]
     [DataRow("Source | where isnull(absent)", true)]
@@ -150,6 +157,32 @@ public sealed class DeclaredFieldNormalizerTests
         foreach (var name in new[] { "absent", "missingText", "missingNumber", "missingString" })
             Assert.IsFalse(result.Event.ContainsKey(name), name);
         Assert.HasCount(2, source.Fields);
+    }
+
+    [TestMethod]
+    public void Execute_ComposedPredicateOutputPreservesNullWithoutSourceLoss()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.null-logic",
+            Input = new ResourceInputContract { Table = "Source", Schema = "bad:int,good:long" },
+            Filter = new ResourceFilter {
+                Query = "Source | project bad, derived = not(bad > 0), match = (bad > 0) or (good > 0)"
+            }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["bad"] = "invalid", ["good"] = 42L
+        });
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
+        Assert.IsNull(wire.Fields["bad"]);
+        Assert.IsNull(wire.Fields["derived"]);
+        Assert.AreEqual(true, wire.Fields["match"]);
+        Assert.HasCount(1, wire.ConversionLosses!);
+        Assert.AreEqual("int", wire.ConversionLosses!["bad"].DeclaredType);
+        Assert.IsFalse(wire.ConversionLosses!.ContainsKey("derived"));
     }
 
     [TestMethod]
