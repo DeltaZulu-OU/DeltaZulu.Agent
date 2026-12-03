@@ -22,6 +22,7 @@ public sealed class ProfileTests
     [DataRow("auditd", "LinuxSyslog.Native")]
     [DataRow("syslog", "LinuxAuditd.AssembledEvent")]
     [DataRow("file", "WindowsEventLog.Native")]
+    [DataRow("eventlog", "windowseventlog.native")]
     public void Validate_RejectsNativeSchemaForDifferentResourceFamily(string family, string schema)
     {
         var profile = CreateValidProfile();
@@ -37,6 +38,7 @@ public sealed class ProfileTests
 
     [TestMethod]
     [DataRow("eventlog", "WindowsEventLog.Native")]
+    [DataRow("EVENTLOG", " WindowsEventLog.Native ")]
     [DataRow("etw", "WindowsEtw.Native")]
     [DataRow("auditd", "LinuxAuditd.AssembledEvent")]
     [DataRow("syslog", "LinuxSyslog.Native")]

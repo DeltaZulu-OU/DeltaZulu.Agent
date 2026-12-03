@@ -76,13 +76,19 @@ public sealed class YamlResourceProfileLoader
         }
     }
 
-    internal static string DefaultInputSchema(string family) => family.ToLowerInvariant() switch {
-        "auditd" => "LinuxAuditd.AssembledEvent",
-        "etw" => "WindowsEtw.Native",
-        "eventlog" => "WindowsEventLog.Native",
-        "syslog" => "LinuxSyslog.Native",
-        _ => string.Empty
-    };
+    private static readonly IReadOnlyDictionary<string, string> NativeSchemas =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+            ["auditd"] = "LinuxAuditd.AssembledEvent",
+            ["etw"] = "WindowsEtw.Native",
+            ["eventlog"] = "WindowsEventLog.Native",
+            ["syslog"] = "LinuxSyslog.Native"
+        };
+
+    internal static string DefaultInputSchema(string family) =>
+        NativeSchemas.TryGetValue(family, out var schema) ? schema : string.Empty;
+
+    internal static bool IsKnownNativeSchema(string schema) =>
+        NativeSchemas.Values.Contains(schema, StringComparer.OrdinalIgnoreCase);
 
     internal static string DefaultInputTable(string family) => family.ToLowerInvariant() switch {
         "auditd" or "eventlog" or "syslog" => "EventLog",

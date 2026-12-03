@@ -57,6 +57,15 @@ public sealed class ResourceProfileValidator
             errors.Add("input.schema is required when no default exists for resource.family.");
         }
 
+        // A named native schema describes a particular acquisition family, not a
+        // receiving-side reinterpretation of a different source's fields.
+        var schema = profile.Input.Schema?.Trim() ?? string.Empty;
+        if (YamlResourceProfileLoader.IsKnownNativeSchema(schema)
+            && !schema.Equals(YamlResourceProfileLoader.DefaultInputSchema(profile.Resource.Family), StringComparison.Ordinal))
+        {
+            errors.Add($"input.schema '{schema}' is not the canonical native schema for resource.family '{profile.Resource.Family}'.");
+        }
+
         if (!string.IsNullOrWhiteSpace(profile.Filter.Language)
             && !profile.Filter.Language.Equals("kql", StringComparison.OrdinalIgnoreCase))
         {
