@@ -245,6 +245,36 @@ public sealed class DeclaredFieldNormalizerTests
     }
 
     [TestMethod]
+    public void Execute_ExceptionalRealCarriersSurviveNormalizationAndForward()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.exceptional-real",
+            Input = new ResourceInputContract {
+                Table = "Source", Schema = "nan:real,pos:real,neg:real,zero:real,one:real,minus:real"
+            },
+            Filter = new ResourceFilter {
+                Query = "Source | project nan, pos, neg, computedNan = zero / zero, computedPos = one / zero, computedNeg = minus / zero"
+            }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["nan"] = double.NaN, ["pos"] = double.PositiveInfinity, ["neg"] = double.NegativeInfinity,
+            ["zero"] = 0d, ["one"] = 1d, ["minus"] = -1d
+        });
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
+        foreach (var name in new[] { "nan", "computedNan" })
+            Assert.IsTrue(double.IsNaN((double)wire.Fields[name]!), name);
+        foreach (var name in new[] { "pos", "computedPos" })
+            Assert.AreEqual(double.PositiveInfinity, wire.Fields[name], name);
+        foreach (var name in new[] { "neg", "computedNeg" })
+            Assert.AreEqual(double.NegativeInfinity, wire.Fields[name], name);
+        Assert.HasCount(0, wire.ConversionLosses!);
+    }
+
+    [TestMethod]
     public void Normalize_UsesDeclaredTypesAndSeparateLosses()
     {
         var schema = SchemaTextParser.Parse("Source", "a:long,A:string,instant:datetime,narrow:real,bad:int,missing:long,empty:long", "test");
