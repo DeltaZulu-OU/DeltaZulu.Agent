@@ -13,6 +13,62 @@ namespace DeltaZulu.Agent.Tests;
 public sealed class DeclaredFieldNormalizerTests
 {
     [TestMethod]
+    [DataRow("EventId:long", "EventId", "int", "long")]
+    [DataRow("RecordId:string", "RecordId", "long", "string")]
+    [DataRow("TimeCreated:string", "TimeCreated", "datetime", "string")]
+    public void Execute_RejectsConflictingNativeDeclarationBeforeSourceSubscription(
+        string schema, string field, string nativeType, string receivingType)
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.native-schema-conflict",
+            Resource = new ResourceDescriptor { Family = "eventlog" },
+            Input = new ResourceInputContract { Table = "EventLog", Schema = schema },
+            Filter = new ResourceFilter { Query = "EventLog" }
+        };
+        var subscribed = false;
+        var source = Observable.Defer(() => {
+            subscribed = true;
+            return Observable.Return(new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+                ["EventId"] = 4624, ["RecordId"] = 42L
+            }));
+        });
+
+        var exception = Assert.ThrowsExactly<KqlQueryExecutionException>(() =>
+            executor.Execute(source, profile).Timeout(TimeSpan.FromSeconds(5)).ToList().Wait());
+        Assert.IsFalse(subscribed);
+        Assert.IsNotNull(exception.InnerException);
+        Assert.Contains(field, exception.InnerException.Message);
+        Assert.Contains(nativeType, exception.InnerException.Message);
+        Assert.Contains(receivingType, exception.InnerException.Message);
+    }
+
+    [TestMethod]
+    [DataRow("EventId:int32,custom:string")]
+    [DataRow("custom:string")]
+    [DataRow("")]
+    public void Execute_ExplicitSchemaRetainsApplicableNativeDeclarations(string schema)
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.native-schema-extension",
+            Resource = new ResourceDescriptor { Family = "eventlog" },
+            Input = new ResourceInputContract { Table = "EventLog", Schema = schema },
+            Filter = new ResourceFilter { Query = "EventLog" }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["EventId"] = 4624, ["RecordId"] = 42, ["custom"] = "0042"
+        });
+
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        Assert.AreEqual(42L, result.Event["RecordId"]);
+        Assert.AreEqual(4624, result.Event["EventId"]);
+        Assert.AreEqual("0042", result.Event["custom"]);
+        Assert.IsInstanceOfType<int>(source.Fields["RecordId"]);
+    }
+
+    [TestMethod]
     public void Execute_BareTablePreservesDeclaredConversionsAndLossesThroughForward()
     {
         using var executor = new ResourceKqlProfileExecutor();
