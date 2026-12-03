@@ -71,7 +71,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $revision = '621d0c9241a98df4c43da8a253a1a728f929704b'
+          $revision = '6de926316d7eb3072a6c8f5b1fa2db44fdb55468'
           $source = Join-Path $env:RUNNER_TEMP 'rxkql-qualification'
           $feed = Join-Path $env:RUNNER_TEMP 'rxkql-candidate-feed'
           git clone --no-checkout https://github.com/DeltaZulu-OU/RxKql.git $source
@@ -81,11 +81,11 @@ jobs:
           try {
             dotnet restore Source/Rx.Kql/Rx.Kql.csproj --locked-mode
             if (git status --porcelain -- ':(glob)**/packages.lock.json') { throw 'RxKql restore modified locks' }
-            dotnet pack Source/Rx.Kql/Rx.Kql.csproj --configuration Release --no-restore -p:PackageVersion=1.0.1-qualification.621d0c9 --output $feed
+            dotnet pack Source/Rx.Kql/Rx.Kql.csproj --configuration Release --no-restore -p:PackageVersion=1.0.1-qualification.6de9263 --output $feed
           } finally {
             Pop-Location
           }
-          $package = Get-Item (Join-Path $feed 'DeltaZulu.Rx.Kql.1.0.1-qualification.621d0c9.nupkg')
+          $package = Get-Item (Join-Path $feed 'DeltaZulu.Rx.Kql.1.0.1-qualification.6de9263.nupkg')
           Get-FileHash $package.FullName -Algorithm SHA256
           Add-Content $env:GITHUB_ENV "RXKQL_CANDIDATE_FEED=$feed"
           Add-Content $env:GITHUB_ENV "NUGET_PACKAGES=$env:NUGET_PACKAGES"
@@ -100,7 +100,7 @@ jobs:
           $props = Get-Content Directory.Packages.props -Raw
           $original = 'Include="DeltaZulu.Rx.Kql" Version="[1.0.0]"'
           if (-not $props.Contains($original)) { throw 'Unexpected published RxKql pin' }
-          $props.Replace($original, 'Include="DeltaZulu.Rx.Kql" Version="[1.0.1-qualification.621d0c9]"') | Set-Content Directory.Packages.props -NoNewline
+          $props.Replace($original, 'Include="DeltaZulu.Rx.Kql" Version="[1.0.1-qualification.6de9263]"') | Set-Content Directory.Packages.props -NoNewline
           [xml]$config = Get-Content NuGet.config -Raw
           $source = $config.CreateElement('add')
           $source.SetAttribute('key', 'rxkql-candidate')
@@ -120,7 +120,7 @@ jobs:
         run: |
           python - <<'PY'
           import base64, hashlib, json, os, pathlib, subprocess
-          version = "1.0.1-qualification.621d0c9"
+          version = "1.0.1-qualification.6de9263"
           package_id = "DeltaZulu.Rx.Kql"
           archive = pathlib.Path(os.environ["RXKQL_CANDIDATE_FEED"]) / f"{package_id}.{version}.nupkg"
           installed = pathlib.Path(os.environ["NUGET_PACKAGES"]) / package_id.lower() / version / f"{package_id.lower()}.{version}.nupkg"
