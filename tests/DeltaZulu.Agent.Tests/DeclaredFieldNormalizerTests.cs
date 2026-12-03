@@ -366,4 +366,25 @@ public sealed class DeclaredFieldNormalizerTests
         }
     }
 
+
+    [TestMethod]
+    public void Execute_UndeclaredWindowsPayloadPreservesLexicalValue()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.windows-payload-carrier",
+            Input = new ResourceInputContract { Table = "EventLog", Schema = "WindowsEventLog.Native" },
+            Filter = new ResourceFilter { Query = "EventLog | where LogonType in (2, 5)" }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["EventId"] = 4624, ["LogonType"] = "2", ["SubjectLogonId"] = "0x3e7"
+        });
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
+        Assert.AreEqual("2", wire.Fields["LogonType"]);
+        Assert.AreEqual("0x3e7", wire.Fields["SubjectLogonId"]);
+    }
+
 }
