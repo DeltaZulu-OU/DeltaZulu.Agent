@@ -64,7 +64,7 @@ jobs:
         with:
           global-json-file: global.json
 
-- name: Build isolated RxKql candidate
+      - name: Build isolated RxKql candidate
         shell: pwsh
         env:
           NUGET_PACKAGES: ${{ runner.temp }}/agent-rxkql-qualification-cache
