@@ -336,4 +336,34 @@ public sealed class DeclaredFieldNormalizerTests
         Assert.AreEqual("42", input["bad"]);
         Assert.HasCount(2, losses);
     }
+
+    [TestMethod]
+    [DataRow("5", false)]
+    [DataRow("2", true)]
+    public void Execute_WindowsSecurityLogonTypeUsesNativeNumericSemantics(string logonType, bool expectedMatch)
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.windows-security-logon",
+            Input = new ResourceInputContract { Table = "EventLog", Schema = "WindowsEventLog.Native" },
+            Filter = new ResourceFilter {
+                Query = "EventLog | where not (EventId in (4624, 4625, 4634) and LogonType in (0, 5))"
+            }
+        };
+        var xml = $"<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><EventData><Data Name='LogonType'>{logonType}</Data><Data Name='SubjectLogonId'>0x3e7</Data></EventData></Event>";
+        var fields = new Dictionary<string, object?>(
+            DeltaZulu.Pipeline.Inputs.Windows.WindowsEventLogInput.ExtractNamedEventData(xml), StringComparer.Ordinal) {
+            ["EventId"] = 4624, ["RawEvent"] = xml
+        };
+        var source = new SourceEvent(new ResourceMetadata { SourceName = "Security" }, fields);
+        var results = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait();
+        Assert.HasCount(expectedMatch ? 1 : 0, results);
+        if (expectedMatch)
+        {
+            Assert.AreEqual(xml, results.Single().Event["RawEvent"]);
+            Assert.AreEqual("0x3e7", results.Single().Event["SubjectLogonId"]);
+        }
+    }
+
 }
