@@ -59,35 +59,38 @@ public sealed class CsvFileInput : ISourceInput
     {
         try
         {
-            await using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var reader = new StreamReader(stream);
-            using var csv = CsvReader.Create(reader, new CsvReaderOptions {
-                Separator = ',',
-                MalformedData = CsvMalformedDataHandling.Throw,
-                MissingField = CsvMissingFieldHandling.Throw
-            }, leaveOpen: true);
-
-            await csv.ReadHeaderAsync(cancellationToken).ConfigureAwait(false);
-            var headers = csv.Headers;
-            while (await csv.ReadAsync(cancellationToken).ConfigureAwait(false))
+            // Release the file before notifying observers of completion.
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var fields = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-                foreach (var header in headers)
+                await using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var reader = new StreamReader(stream);
+                using var csv = CsvReader.Create(reader, new CsvReaderOptions {
+                    Separator = ',',
+                    MalformedData = CsvMalformedDataHandling.Throw,
+                    MissingField = CsvMissingFieldHandling.Throw
+                }, leaveOpen: true);
+
+                await csv.ReadHeaderAsync(cancellationToken).ConfigureAwait(false);
+                var headers = csv.Headers;
+                while (await csv.ReadAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    fields[header] = Coerce(csv.GetString(header));
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var fields = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var header in headers)
+                    {
+                        fields[header] = Coerce(csv.GetString(header));
+                    }
+
+                    var metadata = new ResourceMetadata {
+                        SourceType = "Csv",
+                        SourceName = Name,
+                        Platform = "portable",
+                        Hostname = Environment.MachineName,
+                        ParserName = nameof(CsvFileInput),
+                        RawPreserved = false
+                    };
+
+                    observer.OnNext(new SourceEvent(metadata, fields));
                 }
-
-                var metadata = new ResourceMetadata {
-                    SourceType = "Csv",
-                    SourceName = Name,
-                    Platform = "portable",
-                    Hostname = Environment.MachineName,
-                    ParserName = nameof(CsvFileInput),
-                    RawPreserved = false
-                };
-
-                observer.OnNext(new SourceEvent(metadata, fields));
             }
 
             observer.OnCompleted();
