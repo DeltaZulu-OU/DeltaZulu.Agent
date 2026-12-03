@@ -219,6 +219,32 @@ public sealed class DeclaredFieldNormalizerTests
     }
 
     [TestMethod]
+    public void Execute_DecimalArithmeticAndMembershipPreservePrecisionThroughForward()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.decimal-carriers",
+            Input = new ResourceInputContract {
+                Table = "Source", Schema = "amount:decimal,cent:decimal,one:long,fraction:decimal"
+            },
+            Filter = new ResourceFilter {
+                Query = "Source | where one !in (fraction) and one < fraction | extend total = amount + cent, half = cent / 2 | project amount, total, half"
+            }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["amount"] = 9007199254740992.01m, ["cent"] = 0.01m, ["one"] = 1L, ["fraction"] = 1.25m
+        });
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
+        Assert.AreEqual(9007199254740992.01m, wire.Fields["amount"]);
+        Assert.AreEqual(9007199254740992.02m, wire.Fields["total"]);
+        Assert.AreEqual(0.005m, wire.Fields["half"]);
+        Assert.HasCount(0, wire.ConversionLosses!);
+    }
+
+    [TestMethod]
     public void Normalize_UsesDeclaredTypesAndSeparateLosses()
     {
         var schema = SchemaTextParser.Parse("Source", "a:long,A:string,instant:datetime,narrow:real,bad:int,missing:long,empty:long", "test");
