@@ -69,6 +69,34 @@ public sealed class DeclaredFieldNormalizerTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Execute_ReceivingConflictRetainsOriginalEvidenceWithoutEvaluatingFilter(bool priorLoss)
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.receiving-conflict",
+            Input = new ResourceInputContract { Table = "Source", Schema = "value:string" },
+            Filter = new ResourceFilter { Query = "Source | where false" }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["value"] = priorLoss ? null : 42L, ["RawEvent"] = "original evidence"
+        }) {
+            DeclaredFieldTypes = priorLoss ? null : new Dictionary<string, string> { ["value"] = "long" },
+            ConversionLosses = priorLoss ? new Dictionary<string, ForwardConversionLoss> {
+                ["value"] = new() { DeclaredType = "long", Reason = "Unrepresentable" }
+            } : null
+        };
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        Assert.AreEqual(source.Fields["value"], result.Event["value"]);
+        Assert.AreEqual("original evidence", result.Event["RawEvent"]);
+        Assert.AreEqual(source.Metadata.EventUid, result.Metadata["eventUid"]);
+        Assert.AreEqual("schema-conflict", result.Metadata["queryDisposition"]);
+        Assert.AreSame(source.ConversionLosses, result.ConversionLosses);
+    }
+
+    [TestMethod]
     public void Execute_BareTablePreservesDeclaredConversionsAndLossesThroughForward()
     {
         using var executor = new ResourceKqlProfileExecutor();
