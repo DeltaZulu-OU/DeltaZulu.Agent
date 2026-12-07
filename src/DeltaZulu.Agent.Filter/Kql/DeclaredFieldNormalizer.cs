@@ -1,5 +1,6 @@
 using DeltaZulu.Agent.SchemaMetadata;
 using DeltaZulu.Kql;
+using DeltaZulu.Forward;
 using DeltaZulu.Pipeline.Core.Events;
 using DeltaZulu.Pipeline.Core.Profiles;
 using Kusto.Language.Symbols;
@@ -55,16 +56,19 @@ public sealed class DeclaredFieldNormalizer
         return receiving;
     }
 
-    internal IReadOnlyList<ReceivingSchemaConflict> FindReceivingConflicts(SourceEvent source)
+    internal IReadOnlyList<ForwardSchemaConflict> FindReceivingConflicts(SourceEvent source)
     {
-        var conflicts = new List<ReceivingSchemaConflict>();
+        // A relay must not discard an earlier receiving-schema diagnostic.
+        var conflicts = source.SchemaConflicts is null
+            ? new List<ForwardSchemaConflict>()
+            : new List<ForwardSchemaConflict>(source.SchemaConflicts);
 
         void Check(string field, string incomingType)
         {
             if (_types.TryGetValue(field, out var receiving)
                 && !StringComparer.Ordinal.Equals(KqlTypes.FromName(incomingType)?.Name, receiving.Name))
             {
-                var conflict = new ReceivingSchemaConflict(field, incomingType, receiving.Name);
+                var conflict = new ForwardSchemaConflict(field, incomingType, receiving.Name);
                 if (!conflicts.Contains(conflict))
                     conflicts.Add(conflict);
             }

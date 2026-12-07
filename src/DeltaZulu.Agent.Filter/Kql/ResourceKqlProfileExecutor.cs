@@ -599,6 +599,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
             if (lineage.Supported && sourceEvent is not null)
             {
                 var fields = new Dictionary<string, object?>(record.Event, StringComparer.Ordinal);
+                var declarations = sourceEvent.DeclaredFieldTypes is null ? null : new Dictionary<string, string>(StringComparer.Ordinal);
                 var losses = sourceEvent.ConversionLosses is null ? null : new Dictionary<string, ForwardConversionLoss>(StringComparer.Ordinal);
                 var reasons = sourceEvent.NullReasons is null ? null : new Dictionary<string, ForwardNullReason>(StringComparer.Ordinal);
                 foreach (var field in sourceEvent.Fields)
@@ -612,9 +613,13 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                         // declared strings evaluated as empty only inside KQL.
                         if (field.Value is null)
                             fields[name] = null;
-                        if (fields.TryGetValue(name, out var value) && Equals(value, field.Value) &&
-                            sourceEvent.ConversionLosses?.TryGetValue(field.Key, out var loss) == true)
-                            losses![name] = loss;
+                        if (fields.TryGetValue(name, out var value) && Equals(value, field.Value))
+                        {
+                            if (sourceEvent.DeclaredFieldTypes?.TryGetValue(field.Key, out var type) == true)
+                                declarations![name] = type;
+                            if (sourceEvent.ConversionLosses?.TryGetValue(field.Key, out var loss) == true)
+                                losses![name] = loss;
+                        }
                     }
                 }
                 if (sourceEvent.NullReasons is not null)
@@ -631,7 +636,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                         }
                     }
                 }
-                record = record with { Event = fields, ConversionLosses = losses, NullReasons = reasons };
+                record = record with { Event = fields, DeclaredFieldTypes = declarations, ConversionLosses = losses, NullReasons = reasons };
             }
             output.OnNext(record);
         }

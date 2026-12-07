@@ -355,6 +355,8 @@ public sealed class ForwarderTests
             DeliveryId = "delivery", AgentId = "agent", SourceType = "test",
             SourceName = "source", RecordId = "record", CreatedAt = DateTimeOffset.UtcNow,
             Fields = new Dictionary<string, object?> { ["a"] = null, ["A"] = 42 },
+            DeclaredFieldTypes = new Dictionary<string, string> { ["A"] = "int" },
+            SchemaConflicts = [new("A", "int", "string")],
             ConversionLosses = new Dictionary<string, ForwardConversionLoss> {
                 ["a"] = new() { DeclaredType = "int", Reason = "Unrepresentable" }
             },
@@ -370,6 +372,8 @@ public sealed class ForwarderTests
             ResourceOutputRecordForwardMapper.ToForwardLogRecord(output)));
         Assert.IsNull(wire.Fields["a"]);
         Assert.AreEqual(42, wire.Fields["A"]);
+        Assert.AreEqual("int", wire.DeclaredFieldTypes!["A"]);
+        Assert.AreEqual(new ForwardSchemaConflict("A", "int", "string"), wire.SchemaConflicts!.Single());
         Assert.AreEqual("Unrepresentable", wire.ConversionLosses!["a"].Reason);
         Assert.AreEqual(ForwardNullReason.RecordSourceMissing, wire.NullReasons!["missing"]);
         Assert.IsFalse(wire.Fields.ContainsKey("missing"));

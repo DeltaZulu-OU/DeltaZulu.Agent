@@ -95,11 +95,14 @@ public sealed class DeclaredFieldNormalizerTests
         Assert.AreEqual("schema-conflict", result.Metadata["queryDisposition"]);
         Assert.AreSame(source.ConversionLosses, result.ConversionLosses);
         Assert.HasCount(1, result.SchemaConflicts!);
-        Assert.AreEqual(new ReceivingSchemaConflict("value", "long", "string"), result.SchemaConflicts!.Single());
+        Assert.AreEqual(new ForwardSchemaConflict("value", "long", "string"), result.SchemaConflicts!.Single());
         var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
             ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
         Assert.AreEqual(source.Fields["value"], wire.Fields["value"]);
         Assert.AreEqual("original evidence", wire.Fields["RawEvent"]);
+        Assert.AreSequenceEqual(result.SchemaConflicts, wire.SchemaConflicts!);
+        if (!priorLoss)
+            Assert.AreEqual("long", wire.DeclaredFieldTypes!["value"]);
         if (priorLoss)
             Assert.AreEqual(source.ConversionLosses!["value"], wire.ConversionLosses!["value"]);
         else
@@ -125,6 +128,30 @@ public sealed class DeclaredFieldNormalizerTests
         Assert.IsNull(result.SchemaConflicts);
         Assert.AreEqual(42L, result.Event["value"]);
         Assert.AreEqual("0042", result.Event["lexical"]);
+        Assert.AreEqual("long", result.DeclaredFieldTypes!["value"]);
+        Assert.AreEqual("string", result.DeclaredFieldTypes["lexical"]);
+    }
+
+    [TestMethod]
+    public void Execute_DeclarationFollowsDirectAliasButNotComputedReplacement()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.declaration-lineage",
+            Input = new ResourceInputContract { Table = "Source", Schema = "value:long" },
+            Filter = new ResourceFilter { Query = "Source | project alias = value, value = value + 1" }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> { ["value"] = 42L }) {
+            DeclaredFieldTypes = new Dictionary<string, string> { ["value"] = "long" }
+        };
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
+        Assert.AreEqual(42L, wire.Fields["alias"]);
+        Assert.AreEqual(43L, wire.Fields["value"]);
+        Assert.HasCount(1, wire.DeclaredFieldTypes!);
+        Assert.AreEqual("long", wire.DeclaredFieldTypes!["alias"]);
     }
 
     [TestMethod]
@@ -149,7 +176,7 @@ public sealed class DeclaredFieldNormalizerTests
             ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
         Assert.AreEqual(9007199254740992d, wire.Fields["value"]);
         Assert.AreEqual(source.ConversionLosses!["value"], wire.ConversionLosses!["value"]);
-        Assert.AreEqual(new ReceivingSchemaConflict("value", "real", "long"), result.SchemaConflicts!.Single());
+        Assert.AreEqual(new ForwardSchemaConflict("value", "real", "long"), result.SchemaConflicts!.Single());
     }
 
     [TestMethod]
@@ -598,7 +625,7 @@ public sealed class DeclaredFieldNormalizerTests
         var source = new SourceEvent(new ResourceMetadata(), fields) { DeclaredFieldTypes = declarations };
         var result = executor.Execute(Observable.Return(source), profile)
             .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
-        Assert.AreEqual(new ReceivingSchemaConflict("DestinationPort", "string", "int"), result.SchemaConflicts!.Single());
+        Assert.AreEqual(new ForwardSchemaConflict("DestinationPort", "string", "int"), result.SchemaConflicts!.Single());
         Assert.AreEqual("0042", result.Event["DestinationPort"]);
         Assert.AreEqual(xml, result.Event["RawEvent"]);
     }

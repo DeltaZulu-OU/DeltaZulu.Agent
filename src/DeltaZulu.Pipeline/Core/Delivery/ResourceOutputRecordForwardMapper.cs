@@ -26,9 +26,21 @@ public static class ResourceOutputRecordForwardMapper
             RecordId = recordId,
             CreatedAt = DateTimeOffset.UtcNow,
             Fields = BuildFields(record),
+            DeclaredFieldTypes = RetainUnmodifiedDeclarations(record),
+            SchemaConflicts = record.SchemaConflicts,
             ConversionLosses = RetainUnmodifiedLosses(record),
             NullReasons = RetainUnmodifiedNullReasons(record)
         };
+    }
+
+    private static IReadOnlyDictionary<string, string>? RetainUnmodifiedDeclarations(ResourceOutputRecord record)
+    {
+        if (record.DeclaredFieldTypes is null || record.Enrichment is null)
+            return record.DeclaredFieldTypes;
+
+        var overwritten = new HashSet<string>(record.Enrichment.Keys, StringComparer.Ordinal);
+        return record.DeclaredFieldTypes.Where(pair => !overwritten.Contains(pair.Key))
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
     }
 
     private static IReadOnlyDictionary<string, ForwardConversionLoss>? RetainUnmodifiedLosses(ResourceOutputRecord record)

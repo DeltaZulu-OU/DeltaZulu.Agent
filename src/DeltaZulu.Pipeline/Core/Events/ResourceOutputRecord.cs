@@ -3,13 +3,15 @@ using System.Text.Json.Serialization;
 
 namespace DeltaZulu.Pipeline.Core.Events;
 
-public sealed record ReceivingSchemaConflict(string Field, string IncomingType, string ReceivingType);
-
 public sealed record ResourceOutputRecord
 {
     [JsonPropertyName("schemaConflicts")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public IReadOnlyList<ReceivingSchemaConflict>? SchemaConflicts { get; init; }
+    public IReadOnlyList<ForwardSchemaConflict>? SchemaConflicts { get; init; }
+
+    [JsonPropertyName("declaredFieldTypes")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? DeclaredFieldTypes { get; init; }
 
     public const string QueryResultShapeMetadataKey = "queryResultShape";
     public const string QueryDerivedFieldsMetadataKey = "queryDerivedFields";
@@ -54,6 +56,8 @@ public sealed record ResourceOutputRecord
         return new ResourceOutputRecord {
             Metadata = metadata,
             Event = new Dictionary<string, object?>(source.Fields, StringComparer.Ordinal),
+            DeclaredFieldTypes = source.DeclaredFieldTypes,
+            SchemaConflicts = source.SchemaConflicts,
             ConversionLosses = source.ConversionLosses,
             NullReasons = source.NullReasons
         };

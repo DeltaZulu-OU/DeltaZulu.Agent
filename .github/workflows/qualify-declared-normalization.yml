@@ -90,6 +90,26 @@ jobs:
           Add-Content $env:GITHUB_ENV "RXKQL_CANDIDATE_FEED=$feed"
           Add-Content $env:GITHUB_ENV "NUGET_PACKAGES=$env:NUGET_PACKAGES"
 
+      - name: Build isolated Forward candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $revision = 'e11dda9a71f0596fa94ca70562f14c857a77719f'
+          $source = Join-Path $env:RUNNER_TEMP 'forward-qualification'
+          git clone --no-checkout https://github.com/DeltaZulu-OU/DeltaZulu.Forward.git $source
+          git -C $source checkout --detach $revision
+          if ((git -C $source rev-parse HEAD) -ne $revision) { throw 'Unexpected Forward revision' }
+          Push-Location $source
+          try {
+            dotnet restore src/DeltaZulu.Forward/DeltaZulu.Forward.csproj --locked-mode
+            if (git status --porcelain -- ':(glob)**/packages.lock.json') { throw 'Forward restore modified locks' }
+            dotnet pack src/DeltaZulu.Forward/DeltaZulu.Forward.csproj --configuration Release --no-restore -p:PackageVersion=0.3.3-qualification.e11dda9 --output $env:RXKQL_CANDIDATE_FEED
+          } finally {
+            Pop-Location
+          }
+          Get-FileHash (Join-Path $env:RXKQL_CANDIDATE_FEED 'DeltaZulu.Forward.0.3.3-qualification.e11dda9.nupkg') -Algorithm SHA256
+
       - name: Restore isolated candidate consumer graph
         shell: pwsh
         env:
@@ -100,7 +120,9 @@ jobs:
           $props = Get-Content Directory.Packages.props -Raw
           $original = 'Include="DeltaZulu.Rx.Kql" Version="[1.0.0]"'
           if (-not $props.Contains($original)) { throw 'Unexpected published RxKql pin' }
-          $props.Replace($original, 'Include="DeltaZulu.Rx.Kql" Version="[1.0.1-qualification.d095cbe]"') | Set-Content Directory.Packages.props -NoNewline
+          $forwardOriginal = 'Include="DeltaZulu.Forward" Version="[0.3.2]"'
+          if (-not $props.Contains($forwardOriginal)) { throw 'Unexpected published Forward pin' }
+          $props.Replace($original, 'Include="DeltaZulu.Rx.Kql" Version="[1.0.1-qualification.d095cbe]"').Replace($forwardOriginal, 'Include="DeltaZulu.Forward" Version="[0.3.3-qualification.e11dda9]"') | Set-Content Directory.Packages.props -NoNewline
           [xml]$config = Get-Content NuGet.config -Raw
           $source = $config.CreateElement('add')
           $source.SetAttribute('key', 'rxkql-candidate')
@@ -111,6 +133,9 @@ jobs:
           $package = $config.CreateElement('package')
           $package.SetAttribute('pattern', 'DeltaZulu.Rx.Kql')
           $null = $mapping.AppendChild($package)
+          $forwardPackage = $config.CreateElement('package')
+          $forwardPackage.SetAttribute('pattern', 'DeltaZulu.Forward')
+          $null = $mapping.AppendChild($forwardPackage)
           $null = $config.configuration.packageSourceMapping.AppendChild($mapping)
           $config.Save((Join-Path $PWD 'NuGet.config'))
           dotnet restore DeltaZulu.Agent.slnx --force-evaluate -p:RestoreLockedMode=false
@@ -120,14 +145,15 @@ jobs:
         run: |
           python - <<'PY'
           import base64, hashlib, json, os, pathlib, subprocess
-          version = "1.0.1-qualification.d095cbe"
-          package_id = "DeltaZulu.Rx.Kql"
-          archive = pathlib.Path(os.environ["RXKQL_CANDIDATE_FEED"]) / f"{package_id}.{version}.nupkg"
-          installed = pathlib.Path(os.environ["NUGET_PACKAGES"]) / package_id.lower() / version / f"{package_id.lower()}.{version}.nupkg"
-          digest = hashlib.sha512(archive.read_bytes()).digest()
-          assert hashlib.sha512(installed.read_bytes()).digest() == digest, "Installed package differs from candidate archive"
-          expected_hash = base64.b64encode(digest).decode()
-          count = 0
+          candidates = {"DeltaZulu.Rx.Kql": "1.0.1-qualification.d095cbe", "DeltaZulu.Forward": "0.3.3-qualification.e11dda9"}
+          hashes = {}
+          counts = dict.fromkeys(candidates, 0)
+          for package_id, version in candidates.items():
+              archive = pathlib.Path(os.environ["RXKQL_CANDIDATE_FEED"]) / f"{package_id}.{version}.nupkg"
+              installed = pathlib.Path(os.environ["NUGET_PACKAGES"]) / package_id.lower() / version / f"{package_id.lower()}.{version}.nupkg"
+              digest = hashlib.sha512(archive.read_bytes()).digest()
+              assert hashlib.sha512(installed.read_bytes()).digest() == digest, f"Installed {package_id} differs from candidate archive"
+              hashes[package_id] = base64.b64encode(digest).decode()
           paths = subprocess.check_output(["git", "ls-files", ":(glob)**/packages.lock.json"], text=True).splitlines()
           assert paths, "No committed lockfiles"
           for path in paths:
@@ -135,22 +161,24 @@ jobs:
               actual = json.loads(pathlib.Path(path).read_text(encoding="utf-8-sig"))
               for framework, deps in actual["dependencies"].items():
                   previous = baseline["dependencies"][framework]
-                  if package_id in previous:
-                      entry = deps[package_id]
-                      assert entry["resolved"] == version, (path, framework, entry)
-                      assert entry["contentHash"] == expected_hash, (path, framework, "candidate hash")
-                      assert entry["requested"] == f"[{version}, {version}]", (path, framework, "candidate pin")
-                      assert entry["dependencies"] == previous[package_id]["dependencies"], (path, framework, "candidate dependency graph")
-                      entry.update({key: previous[package_id][key] for key in ("resolved", "contentHash", "requested")})
-                      count += 1
-                  for name, entry in deps.items():
-                      refs = entry.get("dependencies", {})
-                      if package_id in refs:
-                          assert refs[package_id] == f"[{version}, {version}]", (path, framework, name)
-                          refs[package_id] = previous[name]["dependencies"][package_id]
+                  for package_id, version in candidates.items():
+                      if package_id in previous:
+                          entry = deps[package_id]
+                          assert entry["resolved"] == version, (path, framework, entry)
+                          assert entry["contentHash"] == hashes[package_id], (path, framework, "candidate hash")
+                          if "requested" in previous[package_id]:
+                              assert entry["requested"] == f"[{version}, {version}]", (path, framework, "candidate pin")
+                          assert entry["dependencies"] == previous[package_id]["dependencies"], (path, framework, "candidate dependency graph")
+                          entry.update({key: previous[package_id][key] for key in ("resolved", "contentHash", "requested") if key in previous[package_id]})
+                          counts[package_id] += 1
+                      for name, entry in deps.items():
+                          refs = entry.get("dependencies", {})
+                          if package_id in refs:
+                              assert refs[package_id] == f"[{version}, {version}]", (path, framework, name)
+                              refs[package_id] = previous[name]["dependencies"][package_id]
               assert actual == baseline, f"Unrelated graph change: {path}"
-          assert count > 0, "No candidate consumers"
-          print(f"Verified packed candidate SHA-512 and unchanged unrelated graphs in {count} target graphs")
+          assert all(counts.values()), "Missing candidate consumers"
+          print(f"Verified packed candidates SHA-512 and unchanged unrelated graphs: {counts}")
           PY
 
       - name: Verify locked candidate restore
