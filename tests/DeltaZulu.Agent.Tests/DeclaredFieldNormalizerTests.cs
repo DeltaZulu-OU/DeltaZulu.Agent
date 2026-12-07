@@ -530,11 +530,13 @@ public sealed class DeclaredFieldNormalizerTests
         profile.Enabled = true;
         var element = name is null ? string.Empty : $"<Data Name='{name}'>{value}</Data>";
         var xml = $"<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><EventData>{element}</EventData></Event>";
-        var payload = DeltaZulu.Pipeline.Inputs.Windows.WindowsEventLogInput.ExtractNamedEventData(xml);
-        var fields = new Dictionary<string, object?>(payload, StringComparer.Ordinal) {
-            ["EventId"] = eventId, ["RawEvent"] = xml, ["EventData"] = payload
+        var fields = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) {
+            ["EventId"] = eventId, ["RawEvent"] = xml
         };
-        var source = new SourceEvent(new ResourceMetadata { SourceName = "Security", RawPreserved = true }, fields);
+        var declarations = DeltaZulu.Pipeline.Inputs.Windows.WindowsEventLogInput.AddNamedEventData(fields, xml);
+        var source = new SourceEvent(new ResourceMetadata { SourceName = "Security", RawPreserved = true }, fields) {
+            DeclaredFieldTypes = declarations
+        };
         var results = executor.Execute(Observable.Return(source), profile)
             .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait();
         Assert.HasCount(expectedMatch ? 1 : 0, results);
@@ -569,6 +571,36 @@ public sealed class DeclaredFieldNormalizerTests
         Assert.HasCount(expectedMatch ? 1 : 0, results);
         if (expectedMatch)
             Assert.AreEqual(eventId, results.Single().Event["EventId"]);
+    }
+
+    [TestMethod]
+    public void Execute_XmlExtractionDeclaresLexicalFieldsAndPreservesEnvelope()
+    {
+        const string xml = "<Event><EventData><Data Name='EventId'>9</Data><Data Name='DestPort'>0042</Data><Data Name='Message'>test</Data></EventData></Event>";
+        var fields = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) {
+            ["EventId"] = 5156, ["RawEvent"] = xml
+        };
+        var declarations = DeltaZulu.Pipeline.Inputs.Windows.WindowsEventLogInput.AddNamedEventData(fields, xml);
+        Assert.AreEqual(5156, fields["EventId"]);
+        Assert.IsFalse(declarations.ContainsKey("EventId"));
+        Assert.AreEqual("string", declarations["DestPort"]);
+        Assert.AreEqual("string", declarations["DestinationPort"]);
+        Assert.AreEqual("dynamic", declarations["EventData"]);
+        Assert.AreEqual("0042", fields["DestinationPort"]);
+
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.lexical-conflict",
+            Resource = new ResourceDescriptor { Family = "eventlog" },
+            Input = new ResourceInputContract { Table = "EventLog", Schema = "DestinationPort:int" },
+            Filter = new ResourceFilter { Query = "EventLog | where false" }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), fields) { DeclaredFieldTypes = declarations };
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        Assert.AreEqual(new ReceivingSchemaConflict("DestinationPort", "string", "int"), result.SchemaConflicts!.Single());
+        Assert.AreEqual("0042", result.Event["DestinationPort"]);
+        Assert.AreEqual(xml, result.Event["RawEvent"]);
     }
 
     [TestMethod]

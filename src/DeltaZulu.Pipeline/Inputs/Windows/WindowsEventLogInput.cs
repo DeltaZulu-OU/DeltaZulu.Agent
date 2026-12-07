@@ -182,7 +182,7 @@ public sealed class WindowsEventLogInput : ISourceInput
                     newestRecordId = Math.Max(newestRecordId, recordId);
                 }
 
-                observer.OnNext(WindowsSourceEventMapper.FromDictionary(ToDictionary(record), "WindowsEventLog", logName, nameof(WindowsEventLogInput)));
+                observer.OnNext(ReadSourceEvent(record, logName));
             }
         }
 
@@ -218,7 +218,7 @@ public sealed class WindowsEventLogInput : ISourceInput
                     newestRecordId = Math.Max(newestRecordId, recordId);
                 }
 
-                observer.OnNext(WindowsSourceEventMapper.FromDictionary(ToDictionary(record), "WindowsEventLog", logName, nameof(WindowsEventLogInput)));
+                observer.OnNext(ReadSourceEvent(record, logName));
             }
         }
 
@@ -378,7 +378,7 @@ public sealed class WindowsEventLogInput : ISourceInput
         return message;
     }
 
-    private static IReadOnlyDictionary<string, object?> ToDictionary(EventRecord record)
+    private static SourceEvent ReadSourceEvent(EventRecord record, string logName)
     {
         // The display-name properties (LevelDisplayName, OpcodeDisplayName, TaskDisplayName,
         // KeywordsDisplayNames) resolve provider manifest metadata lazily and throw when that
@@ -403,20 +403,8 @@ public sealed class WindowsEventLogInput : ISourceInput
             ["RawEvent"] = SafeGet(record.ToXml)
         };
 
-        if (fields["RawEvent"] is string xml)
-        {
-            var namedEventData = ExtractNamedEventData(xml);
-            if (namedEventData.Count > 0)
-            {
-                fields["EventData"] = namedEventData;
-                foreach (var item in namedEventData)
-                {
-                    fields.TryAdd(item.Key, item.Value);
-                }
-
-                AddSecurityEventAliases(fields);
-            }
-        }
+        var declarations = fields["RawEvent"] is string xml
+            ? AddNamedEventData(fields, xml) : null;
 
         var message = SafeGet(record.FormatDescription);
         if (!string.IsNullOrWhiteSpace(message))
@@ -424,10 +412,32 @@ public sealed class WindowsEventLogInput : ISourceInput
             fields["Message"] = message;
         }
 
-        return fields;
+        return WindowsSourceEventMapper.FromDictionary(fields, "WindowsEventLog", logName, nameof(WindowsEventLogInput))
+            with { DeclaredFieldTypes = declarations };
     }
 
+    // XML extraction establishes lexical string declarations only for values it
+    // actually inserts. An XML name colliding with the native envelope does not
+    // replace that envelope's value or type.
+    internal static IReadOnlyDictionary<string, string> AddNamedEventData(
+        Dictionary<string, object?> fields, string xml)
+    {
+        var declarations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var namedEventData = ExtractNamedEventData(xml);
+        if (namedEventData.Count == 0)
+            return declarations;
 
+        fields["EventData"] = namedEventData;
+        declarations["EventData"] = "dynamic";
+        foreach (var item in namedEventData)
+        {
+            if (fields.TryAdd(item.Key, item.Value))
+                declarations.Add(item.Key, "string");
+        }
+
+        AddSecurityEventAliases(fields, declarations);
+        return declarations;
+    }
 
     private static object?[] SafeGetEventData(EventRecord record)
     {
@@ -460,18 +470,18 @@ public sealed class WindowsEventLogInput : ISourceInput
         }
     }
 
-    private static void AddSecurityEventAliases(IDictionary<string, object?> fields)
+    private static void AddSecurityEventAliases(IDictionary<string, object?> fields, IDictionary<string, string> declarations)
     {
         if (!TryGetInt(fields.AsReadOnly(), "EventId", out var eventId) || eventId != 5156)
         {
             return;
         }
 
-        AddFirstAlias(fields, "ApplicationPath", "Application", "ApplicationName", "Application_Name", "Application Name");
-        AddFirstAlias(fields, "DestinationPort", "DestPort", "DestinationPort", "Destination_Port", "Destination Port");
+        AddFirstAlias(fields, declarations, "ApplicationPath", "Application", "ApplicationName", "Application_Name", "Application Name");
+        AddFirstAlias(fields, declarations, "DestinationPort", "DestPort", "DestinationPort", "Destination_Port", "Destination Port");
     }
 
-    private static void AddFirstAlias(IDictionary<string, object?> fields, string canonicalName, params string[] aliases)
+    private static void AddFirstAlias(IDictionary<string, object?> fields, IDictionary<string, string> declarations, string canonicalName, params string[] aliases)
     {
         if (fields.ContainsKey(canonicalName))
         {
@@ -483,6 +493,8 @@ public sealed class WindowsEventLogInput : ISourceInput
             if (fields.TryGetValue(alias, out var value) && value is not null && !string.IsNullOrWhiteSpace(value.ToString()))
             {
                 fields[canonicalName] = value;
+                if (declarations.TryGetValue(alias, out var type))
+                    declarations[canonicalName] = type;
                 return;
             }
         }
