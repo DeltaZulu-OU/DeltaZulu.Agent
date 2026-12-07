@@ -243,6 +243,47 @@ public sealed class PipelineIntegrationTests
     }
 
     [TestMethod]
+    public void ResourcePipeline_ActualIntegerEvaluationFailureRetainsEvidenceAndContinues()
+    {
+        using var executor = new DeltaZulu.Agent.Filter.Kql.ResourceKqlProfileExecutor();
+        var profile = CreateProfile();
+        profile.Input.Schema = "denominator:long";
+        profile.Filter = new ResourceFilter { Query = "Source | extend quotient = 42 / denominator" };
+        SourceEvent Event(long denominator) => CreateEvent("keep") with {
+            Fields = new Dictionary<string, object?> {
+                ["label"] = "keep", ["EventId"] = 1, ["ProviderName"] = "TestProvider",
+                ["denominator"] = denominator, ["RawEvent"] = "original evidence"
+            }
+        };
+        var first = Event(0);
+        var second = Event(2);
+        var sink = new RecordingSink();
+        var observations = new AgentObservationAccumulator();
+        var pipeline = new ResourcePipeline(new TestInput([first, second]),
+            source => executor.Execute(source, profile, TestContext.CancellationToken, observations.RecordFiltered),
+            sink, observations);
+        using var subscription = pipeline.Start(TestContext.CancellationToken);
+
+        Assert.HasCount(2, sink.Records);
+        Assert.AreEqual("evaluation-error", sink.Records[0].QueryFailure);
+        Assert.AreEqual(first.Metadata.EventUid, sink.Records[0].AcquisitionId);
+        Assert.AreEqual("original evidence", sink.Records[0].Event["RawEvent"]);
+        Assert.AreEqual(0L, sink.Records[0].Event["denominator"]);
+        Assert.IsFalse(sink.Records[0].Event.ContainsKey("quotient"));
+        Assert.IsNull(sink.Records[1].QueryFailure);
+        Assert.AreEqual(second.Metadata.EventUid, sink.Records[1].AcquisitionId);
+        Assert.AreEqual(21L, sink.Records[1].Event["quotient"]);
+        var counts = observations.SnapshotPipelineCounts(new CollectorObservationMetadata {
+            AgentId = "test-agent", HostId = "test-host"
+        }).Single();
+        Assert.AreEqual(2L, counts.ReadCount);
+        Assert.AreEqual(1L, counts.QueryFailureCount);
+        Assert.AreEqual(1L, counts.KeptAfterFilterCount);
+        Assert.AreEqual(0L, counts.DiscardedCount);
+        Assert.AreEqual(0L, counts.UnclassifiedCount);
+    }
+
+    [TestMethod]
     public void ResourcePipeline_AppliesRpcEnrichmentAfterFilterBeforeSink()
     {
         var input = new TestInput([

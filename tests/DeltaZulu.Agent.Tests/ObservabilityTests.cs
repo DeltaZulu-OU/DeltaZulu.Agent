@@ -60,7 +60,9 @@ public sealed class ObservabilityTests
     }
 
     [TestMethod]
-    public void ResourcePipeline_RecordsReadKeptDiscardedAndForwardedCounts()
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ResourcePipeline_RecordsExplicitExclusionsAndUnclassifiedOutcomes(bool reportExclusion)
     {
         var observations = new AgentObservationAccumulator();
         var input = new TestInput([
@@ -70,7 +72,11 @@ public sealed class ObservabilityTests
         using var sink = new TestSink();
         var pipeline = new ResourcePipeline(
             input,
-            source => source.Where((_, index) => index == 0).Select(sourceEvent => ResourceOutputRecord.FromSource(sourceEvent)),
+            source => source.Where((sourceEvent, index) => {
+                if (index != 0 && reportExclusion)
+                    observations.RecordFiltered(sourceEvent);
+                return index == 0;
+            }).Select(sourceEvent => ResourceOutputRecord.FromSource(sourceEvent)),
             sink,
             observations);
 
@@ -84,7 +90,8 @@ public sealed class ObservabilityTests
 
         Assert.AreEqual(2, count.ReadCount);
         Assert.AreEqual(1, count.KeptAfterFilterCount);
-        Assert.AreEqual(1, count.DiscardedCount);
+        Assert.AreEqual(reportExclusion ? 1L : 0L, count.DiscardedCount);
+        Assert.AreEqual(reportExclusion ? 0L : 1L, count.UnclassifiedCount);
         Assert.AreEqual(1, count.ForwardedCount);
         Assert.AreEqual(0, count.ForwardFailedCount);
     }

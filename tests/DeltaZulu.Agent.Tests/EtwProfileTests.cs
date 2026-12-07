@@ -100,7 +100,7 @@ public sealed class EtwProfileTests
     }
 
     [TestMethod]
-    public void KernelProcessProfile_ProjectProviderAndEventId_EmitsSelectedEtwFields()
+    public void KernelProcessProfile_ProjectProviderAndEventId_RetainsAcquiredEvidence()
     {
         using var executor = new ResourceKqlProfileExecutor();
         var profile = CreateProfileWithQuery(
@@ -118,7 +118,10 @@ public sealed class EtwProfileTests
         Assert.AreEqual("Microsoft-Windows-Kernel-Process", captured.Event["ProviderName"]);
         Assert.AreEqual(1, Convert.ToInt32(captured.Event["EventId"]));
         Assert.AreEqual("ProcessCreate", captured.Event["EventName"]);
-        Assert.IsFalse(captured.Event.ContainsKey("RawEvent"), "Projected ETW output should not include unselected raw bytes.");
+        Assert.AreSame(mockEtwEvent.Fields["RawEvent"], captured.Event["RawEvent"]);
+        Assert.AreEqual(mockEtwEvent.Fields["Payload"], captured.Event["Payload"]);
+        Assert.AreEqual(mockEtwEvent.Metadata.EventUid, captured.AcquisitionId);
+        Assert.IsNull(captured.QueryResultId, "A projection selecting only existing fields does not create derived facts.");
     }
 
     [TestMethod]
