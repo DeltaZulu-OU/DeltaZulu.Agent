@@ -398,7 +398,7 @@ internal sealed class ForwarderDaemonService(string configPath, ILogger<Forwarde
         return new BufferedForwarderSink(
             configuration.Buffer.ToBufferOptions(),
             new ForwarderTransport(transportOptions),
-            configuration.Buffer.ToRetryConfiguration());
+            configuration.Buffer.ToRetryConfiguration(), senderAgentId: configuration.Id);
     }
 
     private void StartHealthReporter(ForwarderDaemonConfiguration configuration, BufferedForwarderSink sink)

@@ -13,6 +13,7 @@ public sealed class BufferedForwarderSink : IOutputWriter
     private static readonly TimeSpan WorkerDrainTimeout = TimeSpan.FromSeconds(30);
 
     private readonly CancellationToken _cancellationToken;
+    private readonly string? _senderAgentId;
     private readonly DurableBufferHost<ForwardLogRecord> _host;
     private readonly IDeliveryTransport _transport;
     private readonly ForwarderOutputWorker _worker;
@@ -26,9 +27,11 @@ public sealed class BufferedForwarderSink : IOutputWriter
         DurableBufferOptions options,
         IDeliveryTransport transport,
         ForwarderRetryConfiguration? retryConfiguration = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? senderAgentId = null)
     {
         _cancellationToken = cancellationToken;
+        _senderAgentId = senderAgentId;
         _transport = transport;
         _host = new DurableBufferHost<ForwardLogRecord>(
             options,
@@ -98,7 +101,7 @@ public sealed class BufferedForwarderSink : IOutputWriter
         }
 
         var result = _host.Writer.WriteAsync(
-            ResourceOutputRecordForwardMapper.ToForwardLogRecord(value),
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(value, _senderAgentId),
             _cancellationToken).AsTask().GetAwaiter().GetResult();
 
         if (!result.IsAccepted)

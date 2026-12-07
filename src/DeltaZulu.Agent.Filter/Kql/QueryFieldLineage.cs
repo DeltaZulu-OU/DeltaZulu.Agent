@@ -9,6 +9,8 @@ namespace DeltaZulu.Agent.Filter.Kql;
 public sealed class QueryFieldLineage
 {
     private readonly Dictionary<string, string?> _columns = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _nonIdentityWrites = new(StringComparer.Ordinal);
+    internal IReadOnlySet<string> NonIdentityWrites => _nonIdentityWrites;
     private bool _identity = true;
     private bool _supported = true;
 
@@ -80,7 +82,11 @@ public sealed class QueryFieldLineage
             _identity = false;
         }
         foreach (var pair in next)
+        {
             _columns[pair.Key] = pair.Value;
+            if (!string.Equals(pair.Key, pair.Value, StringComparison.Ordinal))
+                _nonIdentityWrites.Add(pair.Key);
+        }
         return true;
     }
 

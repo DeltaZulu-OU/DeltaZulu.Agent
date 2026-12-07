@@ -176,7 +176,7 @@ public sealed class ForwarderTests
     }
 
     [TestMethod]
-    public void ResourceOutputRecordForwardMapper_ToForwardLogRecord_EnrichmentOverridesEventFieldsOnCollision()
+    public void ResourceOutputRecordForwardMapper_ToForwardLogRecord_PreservesEventFieldsOnEnrichmentCollision()
     {
         var output = new ResourceOutputRecord {
             Metadata = new Dictionary<string, object?> {
@@ -196,9 +196,12 @@ public sealed class ForwarderTests
 
         var record = ResourceOutputRecordForwardMapper.ToForwardLogRecord(output);
 
-        Assert.AreEqual("enriched", record.Fields["Message"]);
-        Assert.AreEqual("info", record.Fields["Severity"]);
-        Assert.AreEqual("EE", record.Fields["GeoCountry"]);
+        var restored = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(record));
+        Assert.AreEqual("raw", restored.Fields["Message"]);
+        Assert.AreEqual("info", restored.Fields["Severity"]);
+        Assert.IsFalse(restored.Fields.ContainsKey("GeoCountry"));
+        Assert.AreEqual("enriched", restored.Enrichment!["Message"]);
+        Assert.AreEqual("EE", restored.Enrichment["GeoCountry"]);
     }
 
     [TestMethod]
@@ -377,6 +380,53 @@ public sealed class ForwarderTests
         Assert.AreEqual("Unrepresentable", wire.ConversionLosses!["a"].Reason);
         Assert.AreEqual(ForwardNullReason.RecordSourceMissing, wire.NullReasons!["missing"]);
         Assert.IsFalse(wire.Fields.ContainsKey("missing"));
+    }
+
+    [TestMethod]
+    public void ForwarderInput_RelayPreservesKnownProvenanceAndIncrementsKnownHops()
+    {
+        var input = new ForwardLogRecord {
+            DeliveryId = "prior-delivery", AgentId = "previous-sender", SourceType = "test",
+            SourceName = "source", RecordId = "record", CreatedAt = DateTimeOffset.UtcNow,
+            Fields = new Dictionary<string, object?> { ["value"] = 42, ["alias"] = 42 },
+            AcquisitionId = "original-acquisition", QueryResultId = "original-result",
+            DerivedFieldSources = new Dictionary<string, string?> { ["alias"] = "value" },
+            Enrichment = new Dictionary<string, object?> { ["value"] = 7 },
+            CollectionTier = ForwardCollectionTier.Linux, MatrixVersion = 2,
+            ParserId = "parser", ParserVersion = 3, RulebaseHash = "hash",
+            ParserLocationAgentId = "parser-host", OriginAgentId = "origin",
+            HopCount = 2, RawPreserved = true
+        };
+        var method = typeof(ForwarderInput).GetMethod("ToSourceEvent", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        var source = Assert.IsInstanceOfType<SourceEvent>(method.Invoke(null, [input]));
+        var output = ResourceOutputRecord.FromSource(source);
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(output, "relay")));
+        Assert.AreEqual("relay", wire.AgentId);
+        Assert.AreEqual("origin", wire.OriginAgentId);
+        Assert.AreEqual(3, wire.HopCount);
+        Assert.AreEqual(input.AcquisitionId, wire.AcquisitionId);
+        Assert.AreEqual(input.QueryResultId, wire.QueryResultId);
+        Assert.AreEqual(input.RawPreserved, wire.RawPreserved);
+        Assert.AreEqual(input.CollectionTier, wire.CollectionTier);
+        Assert.AreEqual(input.MatrixVersion, wire.MatrixVersion);
+        Assert.AreEqual(input.ParserId, wire.ParserId);
+        Assert.AreEqual(input.ParserVersion, wire.ParserVersion);
+        Assert.AreEqual(input.RulebaseHash, wire.RulebaseHash);
+        Assert.AreEqual(input.ParserLocationAgentId, wire.ParserLocationAgentId);
+        Assert.AreEqual("value", wire.DerivedFieldSources!["alias"]);
+        Assert.AreEqual(42, wire.Fields["value"]);
+        Assert.AreEqual(7, wire.Enrichment!["value"]);
+        Assert.AreNotEqual(input.DeliveryId, wire.DeliveryId);
+
+        var unknown = Assert.IsInstanceOfType<SourceEvent>(method.Invoke(null, [input with {
+            AcquisitionId = null, OriginAgentId = null, HopCount = null, RawPreserved = null
+        }]));
+        var relayed = ResourceOutputRecordForwardMapper.ToForwardLogRecord(ResourceOutputRecord.FromSource(unknown), "relay");
+        Assert.IsNull(relayed.AcquisitionId);
+        Assert.IsNull(relayed.OriginAgentId);
+        Assert.IsNull(relayed.HopCount);
+        Assert.IsNull(relayed.RawPreserved);
     }
 
     [TestMethod]

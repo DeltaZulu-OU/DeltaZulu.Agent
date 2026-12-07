@@ -6,17 +6,21 @@ namespace DeltaZulu.Pipeline.Core.Delivery;
 
 public static class ResourceOutputRecordForwardMapper
 {
-    public static ForwardLogRecord ToForwardLogRecord(ResourceOutputRecord record)
+    public static ForwardLogRecord ToForwardLogRecord(ResourceOutputRecord record, string? senderAgentId = null)
     {
         var sourceType = GetString(record.Metadata, "sourceType") ?? "unknown";
         var sourceName = GetString(record.Metadata, "sourceName") ?? "unknown";
-        var recordId = GetString(record.Event, "RecordId")
+        var upstream = record.ForwardContext;
+        var recordId = upstream?.RecordId ?? GetString(record.Event, "RecordId")
             ?? GetString(record.Event, "ID")
             ?? Guid.NewGuid().ToString("N");
+        var sender = senderAgentId ?? (upstream is null
+            ? GetString(record.Metadata, "collectorId") ?? GetString(record.Metadata, "hostname") ?? Environment.MachineName
+            : Environment.MachineName);
 
         return new ForwardLogRecord {
             DeliveryId = Guid.NewGuid().ToString("N"),
-            AgentId = GetString(record.Metadata, "collectorId") ?? GetString(record.Metadata, "hostname") ?? Environment.MachineName,
+            AgentId = sender,
             SourceType = sourceType,
             SourceName = sourceName,
             ProfileId = GetString(record.Metadata, "profileId"),
@@ -25,60 +29,28 @@ public static class ResourceOutputRecordForwardMapper
             Hostname = GetString(record.Metadata, "hostname"),
             RecordId = recordId,
             CreatedAt = DateTimeOffset.UtcNow,
-            Fields = BuildFields(record),
-            DeclaredFieldTypes = RetainUnmodifiedDeclarations(record),
+            Fields = record.Event,
+            Enrichment = record.Enrichment,
+            AcquisitionId = record.AcquisitionId,
+            QueryResultId = record.QueryResultId,
+            DerivedFieldSources = record.DerivedFieldSources,
+            RawPreserved = record.OriginalRepresentationPreserved,
+            DeclaredFieldTypes = record.DeclaredFieldTypes,
             SchemaConflicts = record.SchemaConflicts,
-            ConversionLosses = RetainUnmodifiedLosses(record),
-            NullReasons = RetainUnmodifiedNullReasons(record)
+            ConversionLosses = record.ConversionLosses,
+            NullReasons = record.NullReasons,
+            CollectionTier = upstream?.CollectionTier,
+            MatrixVersion = upstream?.MatrixVersion,
+            TimestampOrigin = upstream?.TimestampOrigin,
+            ParserId = upstream is null ? GetString(record.Metadata, "parserName") : upstream.ParserId,
+            ParserVersion = upstream?.ParserVersion,
+            RulebaseHash = upstream?.RulebaseHash,
+            ParserLocationAgentId = upstream?.ParserLocationAgentId,
+            OriginAgentId = upstream is null ? sender : upstream.OriginAgentId,
+            // The outgoing wire count includes this transmission. A relay
+            // increments a reported count exactly once before durable enqueue.
+            HopCount = upstream is null ? 1 : upstream.HopCount is int hops ? checked(hops + 1) : null
         };
-    }
-
-    private static IReadOnlyDictionary<string, string>? RetainUnmodifiedDeclarations(ResourceOutputRecord record)
-    {
-        if (record.DeclaredFieldTypes is null || record.Enrichment is null)
-            return record.DeclaredFieldTypes;
-
-        var overwritten = new HashSet<string>(record.Enrichment.Keys, StringComparer.Ordinal);
-        return record.DeclaredFieldTypes.Where(pair => !overwritten.Contains(pair.Key))
-            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-    }
-
-    private static IReadOnlyDictionary<string, ForwardConversionLoss>? RetainUnmodifiedLosses(ResourceOutputRecord record)
-    {
-        if (record.ConversionLosses is null || record.Enrichment is null)
-            return record.ConversionLosses;
-
-        // Enrichment replaces fields; source conversion evidence must not
-        // be attached to a replacement value.
-        var overwritten = new HashSet<string>(record.Enrichment.Keys, StringComparer.Ordinal);
-        return record.ConversionLosses
-            .Where(pair => !overwritten.Contains(pair.Key))
-            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-    }
-
-    private static IReadOnlyDictionary<string, ForwardNullReason>? RetainUnmodifiedNullReasons(ResourceOutputRecord record)
-    {
-        if (record.NullReasons is null || record.Enrichment is null)
-            return record.NullReasons;
-
-        var overwritten = new HashSet<string>(record.Enrichment.Keys, StringComparer.Ordinal);
-        return record.NullReasons
-            .Where(pair => !overwritten.Contains(pair.Key))
-            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-    }
-
-    private static IReadOnlyDictionary<string, object?> BuildFields(ResourceOutputRecord record)
-    {
-        var fields = new Dictionary<string, object?>(record.Event, StringComparer.Ordinal);
-        if (record.Enrichment is not null)
-        {
-            foreach (var pair in record.Enrichment)
-            {
-                fields[pair.Key] = pair.Value;
-            }
-        }
-
-        return fields;
     }
 
     private static string? GetString(IReadOnlyDictionary<string, object?> fields, string key)

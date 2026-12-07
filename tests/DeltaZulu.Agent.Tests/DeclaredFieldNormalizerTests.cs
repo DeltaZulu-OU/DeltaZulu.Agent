@@ -135,7 +135,7 @@ public sealed class DeclaredFieldNormalizerTests
     [TestMethod]
     public void Execute_DeclarationFollowsDirectAliasButNotComputedReplacement()
     {
-        using var executor = new ResourceKqlProfileExecutor();
+        using var executor = new ResourceKqlProfileExecutor(interactive: true);
         var profile = new ResourceProfile {
             Id = "test.declaration-lineage",
             Input = new ResourceInputContract { Table = "Source", Schema = "value:long" },
@@ -254,6 +254,46 @@ public sealed class DeclaredFieldNormalizerTests
     }
 
     [TestMethod]
+    public void Execute_ProductionProjectionPreservesNativeEvidenceIdentityAndLineage()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.evidence", Input = new ResourceInputContract { Table = "Source", Schema = "value:long" },
+            Filter = new ResourceFilter { Query = "Source | project alias = value, computed = value + 1" }
+        };
+        var source = new SourceEvent(new ResourceMetadata { RawPreserved = true }, new Dictionary<string, object?> {
+            ["value"] = 42L, ["RawEvent"] = "<Event/>", ["RecordId"] = 7L
+        }) { DeclaredFieldTypes = new Dictionary<string, string> { ["value"] = "long" } };
+        var output = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(output)));
+        Assert.AreEqual(source.Metadata.EventUid, wire.AcquisitionId);
+        Assert.IsNotNull(wire.QueryResultId);
+        Assert.AreNotEqual(wire.AcquisitionId, wire.QueryResultId);
+        Assert.AreEqual(true, wire.RawPreserved);
+        Assert.AreEqual("<Event/>", wire.Fields["RawEvent"]);
+        Assert.AreEqual(7L, wire.Fields["RecordId"]);
+        Assert.AreEqual(42L, wire.Fields["value"]);
+        Assert.AreEqual("long", wire.DeclaredFieldTypes!["value"]);
+        Assert.AreEqual("long", wire.DeclaredFieldTypes["alias"]);
+        Assert.AreEqual("value", wire.DerivedFieldSources!["alias"]);
+        Assert.IsNull(wire.DerivedFieldSources["computed"]);
+    }
+
+    [TestMethod]
+    public void Execute_ProductionRejectsDeclaredReplacementBeforeSubscription()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.replacement", Input = new ResourceInputContract { Table = "Source", Schema = "value:long" },
+            Filter = new ResourceFilter { Query = "Source | extend value = value + 1 | project value" }
+        };
+        var error = Assert.ThrowsExactly<KqlQueryExecutionException>(() => executor.ValidateProfile(profile));
+        Assert.AreEqual(KqlQueryFailureStage.ProductionAdmission, error.Stage);
+    }
+
+    [TestMethod]
     public void Execute_BareTablePreservesDeclaredConversionsAndLossesThroughForward()
     {
         using var executor = new ResourceKqlProfileExecutor();
@@ -280,7 +320,7 @@ public sealed class DeclaredFieldNormalizerTests
     [TestMethod]
     public void Execute_ProjectionPreservesOnlyDirectFieldProvenance()
     {
-        using var executor = new ResourceKqlProfileExecutor();
+        using var executor = new ResourceKqlProfileExecutor(interactive: true);
         var profile = new ResourceProfile {
             Id = "test.projection",
             Input = new ResourceInputContract { Table = "Source", Schema = "good:long,bad:int,literal:string" },
@@ -306,7 +346,7 @@ public sealed class DeclaredFieldNormalizerTests
     [TestMethod]
     public void Execute_ProjectionDistinguishesExplicitNullFromEmptyStrings()
     {
-        using var executor = new ResourceKqlProfileExecutor();
+        using var executor = new ResourceKqlProfileExecutor(interactive: true);
         var profile = new ResourceProfile {
             Id = "test.null-projection",
             Input = new ResourceInputContract { Table = "Source", Schema = "empty:long,blank:string,bad:int" },

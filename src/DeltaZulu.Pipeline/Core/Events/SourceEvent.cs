@@ -13,6 +13,8 @@ public sealed record SourceEvent(
     /// <summary>Authoritative declarations supplied by the acquisition or extraction boundary, not inferred from CLR values.</summary>
     public IReadOnlyDictionary<string, string>? DeclaredFieldTypes { get; init; }
 
+    public ForwardSourceContext? ForwardContext { get; init; }
+    public IReadOnlyDictionary<string, object?>? Enrichment { get; init; }
     public IReadOnlyList<ForwardSchemaConflict>? SchemaConflicts { get; init; }
 
     public IReadOnlyDictionary<string, ForwardConversionLoss>? ConversionLosses { get; init; }

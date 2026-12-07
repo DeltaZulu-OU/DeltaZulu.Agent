@@ -12,12 +12,19 @@ internal static class ProductionQueryAdmission
         "tostring", "toint", "trim", "iff", "strcat_array"
     };
 
-    internal static QueryFieldLineage Compile(string query, string table)
+    internal static QueryFieldLineage Compile(string query, string table, DeclaredFieldNormalizer normalizer)
     {
         var code = KustoCode.Parse(query);
         var lineage = QueryFieldLineage.Compile(code, table);
         if (!lineage.Supported)
             throw new NotSupportedException("Production profiles require one source table and qualified where, project or extend stages with explicit row-local lineage.");
+
+        foreach (var name in lineage.NonIdentityWrites)
+            if (normalizer.IsDeclared(name) ||
+                name.Equals("_metadata", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("enrichment", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("source", StringComparison.OrdinalIgnoreCase))
+                throw new NotSupportedException($"Production queries cannot replace authoritative or reserved field '{name}'.");
 
         // A nested tabular expression is not part of the outer row-local pipeline.
         var block = (QueryBlock)code.Syntax;

@@ -43,10 +43,15 @@ public sealed record ResourceMetadata
             ["rawPreserved"] = RawPreserved
         };
 
+        Dictionary<string, object?>? collisions = null;
         foreach (var property in Properties)
         {
-            dict[property.Key] = property.Value;
+            if (property.Key.Equals("propertyCollisions", StringComparison.OrdinalIgnoreCase) ||
+                !dict.TryAdd(property.Key, property.Value))
+                (collisions ??= new Dictionary<string, object?>(StringComparer.Ordinal)).Add(property.Key, property.Value);
         }
+        if (collisions is not null)
+            dict["propertyCollisions"] = collisions;
 
         return dict;
     }

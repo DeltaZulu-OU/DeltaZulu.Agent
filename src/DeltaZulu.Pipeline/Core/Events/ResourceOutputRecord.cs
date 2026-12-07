@@ -13,6 +13,26 @@ public sealed record ResourceOutputRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, string>? DeclaredFieldTypes { get; init; }
 
+    [JsonPropertyName("acquisitionId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AcquisitionId { get; init; }
+
+    [JsonPropertyName("queryResultId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? QueryResultId { get; init; }
+
+    [JsonPropertyName("derivedFieldSources")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string?>? DerivedFieldSources { get; init; }
+
+    [JsonPropertyName("originalRepresentationPreserved")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? OriginalRepresentationPreserved { get; init; }
+
+    [JsonPropertyName("forwardContext")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ForwardSourceContext? ForwardContext { get; init; }
+
     public const string QueryResultShapeMetadataKey = "queryResultShape";
     public const string QueryDerivedFieldsMetadataKey = "queryDerivedFields";
     public const string SourceShapedQueryResult = "source-shaped";
@@ -56,6 +76,13 @@ public sealed record ResourceOutputRecord
         return new ResourceOutputRecord {
             Metadata = metadata,
             Event = new Dictionary<string, object?>(source.Fields, StringComparer.Ordinal),
+            AcquisitionId = source.ForwardContext is null ? source.Metadata.EventUid : source.ForwardContext.AcquisitionId,
+            QueryResultId = source.ForwardContext?.QueryResultId,
+            DerivedFieldSources = source.ForwardContext?.DerivedFieldSources,
+            OriginalRepresentationPreserved = source.ForwardContext is null
+                ? source.Metadata.RawPreserved : source.ForwardContext.RawPreserved,
+            ForwardContext = source.ForwardContext,
+            Enrichment = source.Enrichment,
             DeclaredFieldTypes = source.DeclaredFieldTypes,
             SchemaConflicts = source.SchemaConflicts,
             ConversionLosses = source.ConversionLosses,

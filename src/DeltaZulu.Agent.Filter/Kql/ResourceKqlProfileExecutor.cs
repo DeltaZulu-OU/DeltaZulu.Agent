@@ -39,9 +39,9 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
         string? normalized = null;
         try
         {
-            _ = DeclaredFieldNormalizer.ForProfile(table, profile);
+            var normalizer = DeclaredFieldNormalizer.ForProfile(table, profile);
             normalized = NormalizeQueryForRxKql(query, table, observableName);
-            _ = ProductionQueryAdmission.Compile(normalized, observableName);
+            _ = ProductionQueryAdmission.Compile(normalized, observableName, normalizer);
         }
         catch (Exception ex)
         {
@@ -187,7 +187,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
             {
                 try
                 {
-                    lineage = ProductionQueryAdmission.Compile(normalizedQuery, observableName);
+                    lineage = ProductionQueryAdmission.Compile(normalizedQuery, observableName, normalizer);
                 }
                 catch (Exception ex)
                 {
@@ -213,7 +213,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 // Otherwise synchronous or finite sources can complete the Subject before the hub sees events.
                 var hub = KqlNodeHub.FromFiles(
                     kqlRows,
-                    kqlOutput => OnKqlOutput(kqlOutput, profile, observer, capturedSource, lineage, normalizer),
+                    kqlOutput => OnKqlOutput(kqlOutput, profile, observer, capturedSource, lineage, normalizer, _interactive),
                     observableName,
                     queryPath);
 
@@ -248,10 +248,14 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                     disposables.Add(hub._outputSubscription);
                 }
 
-                var sourceSubscription = source.Select(sourceEvent => {
+                var sourceSubscription = source.Synchronize().Select(sourceEvent => {
                     var incoming = DeclaredFieldNormalizer.PrepareIncoming(sourceEvent);
                     var conflicts = normalizer.FindReceivingConflicts(incoming);
-                    return (Source: conflicts.Count == 0 ? NormalizeSource(incoming, normalizer) : incoming, Conflicts: conflicts);
+                    var collision = !_interactive && conflicts.Count == 0
+                        ? lineage.NonIdentityWrites.FirstOrDefault(name => incoming.Fields.ContainsKey(name))
+                        : null;
+                    return (Source: conflicts.Count == 0 && collision is null ? NormalizeSource(incoming, normalizer) : incoming,
+                        Conflicts: conflicts, Collision: collision);
                 }).Subscribe(
                     candidate => {
                         if (candidate.Conflicts.Count > 0)
@@ -261,6 +265,17 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                                 ["queryDisposition"] = "schema-conflict"
                             };
                             observer.OnNext(retained with { Metadata = metadata, SchemaConflicts = candidate.Conflicts });
+                            return;
+                        }
+
+                        if (candidate.Collision is not null)
+                        {
+                            var retained = ResourceOutputRecord.FromSource(candidate.Source, profile.Id, profile.Version);
+                            var metadata = new Dictionary<string, object?>(retained.Metadata, StringComparer.OrdinalIgnoreCase) {
+                                ["queryDisposition"] = "output-collision",
+                                ["conflictingOutputField"] = candidate.Collision
+                            };
+                            observer.OnNext(retained with { Metadata = metadata });
                             return;
                         }
 
@@ -617,7 +632,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
 
     private static bool IsKqlIdentifierCharacter(char value) => char.IsLetterOrDigit(value) || value == '_';
 
-    private static void OnKqlOutput(KqlOutput kqlOutput, ResourceProfile profile, IObserver<ResourceOutputRecord> output, SourceEvent? sourceEvent, QueryFieldLineage lineage, DeclaredFieldNormalizer normalizer)
+    private static void OnKqlOutput(KqlOutput kqlOutput, ResourceProfile profile, IObserver<ResourceOutputRecord> output, SourceEvent? sourceEvent, QueryFieldLineage lineage, DeclaredFieldNormalizer normalizer, bool interactive)
     {
         try
         {
@@ -634,6 +649,12 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                         projected.Remove(name);
                 }
             }
+            if (!interactive && sourceEvent is not null)
+            {
+                output.OnNext(PreserveProductionEvidence(projected, sourceEvent, profile, lineage));
+                return;
+            }
+
             var record = ResourceOutputRecord.FromKqlProjection(projected, profile.Id, profile.Version, sourceEvent?.Metadata, sourceEvent);
             if (lineage.Supported && sourceEvent is not null)
             {
@@ -683,6 +704,66 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
         {
             output.OnError(ex);
         }
+    }
+
+    private static ResourceOutputRecord PreserveProductionEvidence(
+        IReadOnlyDictionary<string, object?> projected, SourceEvent source,
+        ResourceProfile profile, QueryFieldLineage lineage)
+    {
+        var record = ResourceOutputRecord.FromSource(source, profile.Id, profile.Version);
+        var fields = new Dictionary<string, object?>(record.Event, StringComparer.Ordinal);
+        var declarations = record.DeclaredFieldTypes is null ? null : new Dictionary<string, string>(record.DeclaredFieldTypes, StringComparer.Ordinal);
+        var losses = record.ConversionLosses is null ? null : new Dictionary<string, ForwardConversionLoss>(record.ConversionLosses, StringComparer.Ordinal);
+        var reasons = record.NullReasons is null ? null : new Dictionary<string, ForwardNullReason>(record.NullReasons, StringComparer.Ordinal);
+        var derived = record.DerivedFieldSources is null ? new Dictionary<string, string?>(StringComparer.Ordinal)
+            : new Dictionary<string, string?>(record.DerivedFieldSources, StringComparer.Ordinal);
+        var added = false;
+        foreach (var field in projected)
+        {
+            if (fields.ContainsKey(field.Key) || field.Key.Equals("_metadata", StringComparison.OrdinalIgnoreCase) ||
+                field.Key.Equals("enrichment", StringComparison.OrdinalIgnoreCase) || field.Key == "source")
+                continue;
+
+            var original = lineage.SourceFor(field.Key);
+            if (original is not null && source.Fields.TryGetValue(original, out var value))
+            {
+                // Use the authoritative carrier rather than a query-only default.
+                fields.Add(field.Key, value);
+                if (source.DeclaredFieldTypes?.TryGetValue(original, out var type) == true)
+                    declarations![field.Key] = type;
+                if (source.ConversionLosses?.TryGetValue(original, out var loss) == true)
+                    losses![field.Key] = loss;
+                if (value is null && source.NullReasons?.TryGetValue(original, out var reason) == true)
+                    reasons![field.Key] = reason;
+                derived[field.Key] = derived.TryGetValue(original, out var ancestor) ? ancestor : original;
+            }
+            else
+            {
+                fields.Add(field.Key, field.Value);
+                derived[field.Key] = null;
+            }
+            added = true;
+        }
+
+        // Aliases of explicitly uncollected fields preserve absence evidence,
+        // not an invented value or declaration.
+        if (source.NullReasons is not null)
+            foreach (var reason in source.NullReasons)
+                foreach (var alias in lineage.OutputsFor(reason.Key))
+                    if (!fields.TryGetValue(alias, out var value) || value is null)
+                        reasons![alias] = reason.Value;
+
+        var metadata = new Dictionary<string, object?>(record.Metadata, StringComparer.OrdinalIgnoreCase) {
+            [ResourceOutputRecord.QueryResultShapeMetadataKey] = added || record.QueryResultId is not null
+                ? ResourceOutputRecord.DerivedProjectedQueryResult : ResourceOutputRecord.SourceShapedQueryResult,
+            [ResourceOutputRecord.QueryDerivedFieldsMetadataKey] = derived.Keys.ToArray()
+        };
+        return record with {
+            Metadata = metadata, Event = fields, DeclaredFieldTypes = declarations,
+            ConversionLosses = losses, NullReasons = reasons,
+            QueryResultId = added ? Guid.NewGuid().ToString("N") : record.QueryResultId,
+            DerivedFieldSources = added || record.DerivedFieldSources is not null ? derived : null
+        };
     }
 
     private static SourceEvent NormalizeSource(SourceEvent source, DeclaredFieldNormalizer normalizer)

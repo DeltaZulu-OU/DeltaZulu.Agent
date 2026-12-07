@@ -95,7 +95,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $revision = 'e11dda9a71f0596fa94ca70562f14c857a77719f'
+          $revision = '51d2f57f35f5020b8e945c6dda249560b9770c6d'
           $source = Join-Path $env:RUNNER_TEMP 'forward-qualification'
           git clone --no-checkout https://github.com/DeltaZulu-OU/DeltaZulu.Forward.git $source
           git -C $source checkout --detach $revision
@@ -104,11 +104,11 @@ jobs:
           try {
             dotnet restore src/DeltaZulu.Forward/DeltaZulu.Forward.csproj --locked-mode
             if (git status --porcelain -- ':(glob)**/packages.lock.json') { throw 'Forward restore modified locks' }
-            dotnet pack src/DeltaZulu.Forward/DeltaZulu.Forward.csproj --configuration Release --no-restore -p:PackageVersion=0.3.3-qualification.e11dda9 --output $env:RXKQL_CANDIDATE_FEED
+            dotnet pack src/DeltaZulu.Forward/DeltaZulu.Forward.csproj --configuration Release --no-restore -p:PackageVersion=0.3.3-qualification.51d2f57 --output $env:RXKQL_CANDIDATE_FEED
           } finally {
             Pop-Location
           }
-          Get-FileHash (Join-Path $env:RXKQL_CANDIDATE_FEED 'DeltaZulu.Forward.0.3.3-qualification.e11dda9.nupkg') -Algorithm SHA256
+          Get-FileHash (Join-Path $env:RXKQL_CANDIDATE_FEED 'DeltaZulu.Forward.0.3.3-qualification.51d2f57.nupkg') -Algorithm SHA256
 
       - name: Restore isolated candidate consumer graph
         shell: pwsh
@@ -122,7 +122,7 @@ jobs:
           if (-not $props.Contains($original)) { throw 'Unexpected published RxKql pin' }
           $forwardOriginal = 'Include="DeltaZulu.Forward" Version="[0.3.2]"'
           if (-not $props.Contains($forwardOriginal)) { throw 'Unexpected published Forward pin' }
-          $props.Replace($original, 'Include="DeltaZulu.Rx.Kql" Version="[1.0.1-qualification.d095cbe]"').Replace($forwardOriginal, 'Include="DeltaZulu.Forward" Version="[0.3.3-qualification.e11dda9]"') | Set-Content Directory.Packages.props -NoNewline
+          $props.Replace($original, 'Include="DeltaZulu.Rx.Kql" Version="[1.0.1-qualification.d095cbe]"').Replace($forwardOriginal, 'Include="DeltaZulu.Forward" Version="[0.3.3-qualification.51d2f57]"') | Set-Content Directory.Packages.props -NoNewline
           [xml]$config = Get-Content NuGet.config -Raw
           $source = $config.CreateElement('add')
           $source.SetAttribute('key', 'rxkql-candidate')
@@ -145,7 +145,7 @@ jobs:
         run: |
           python - <<'PY'
           import base64, hashlib, json, os, pathlib, subprocess
-          candidates = {"DeltaZulu.Rx.Kql": "1.0.1-qualification.d095cbe", "DeltaZulu.Forward": "0.3.3-qualification.e11dda9"}
+          candidates = {"DeltaZulu.Rx.Kql": "1.0.1-qualification.d095cbe", "DeltaZulu.Forward": "0.3.3-qualification.51d2f57"}
           hashes = {}
           counts = dict.fromkeys(candidates, 0)
           for package_id, version in candidates.items():

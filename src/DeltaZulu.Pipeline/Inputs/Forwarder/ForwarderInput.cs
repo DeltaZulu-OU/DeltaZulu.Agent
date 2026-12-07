@@ -176,6 +176,8 @@ public sealed class ForwarderInput : ISourceInput
         };
 
         return new SourceEvent(metadata, new Dictionary<string, object?>(record.Fields, StringComparer.Ordinal)) {
+            ForwardContext = ForwardSourceContext.FromRecord(record),
+            Enrichment = record.Enrichment,
             DeclaredFieldTypes = record.DeclaredFieldTypes,
             SchemaConflicts = record.SchemaConflicts,
             ConversionLosses = record.ConversionLosses,
