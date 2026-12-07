@@ -170,6 +170,28 @@ public sealed class NativeEtwEnvelopeTests
         Assert.AreEqual(24, fields["EventId"]);
     }
 
+    [TestMethod]
+    public void TraceEventPayloadMerge_PreservesNativeEnvelopeAndCollidingPayload()
+    {
+        var fields = new Dictionary<string, object?>(CreateEnvelope(eventId: 7).ToDictionary(), StringComparer.Ordinal);
+        var payload = new Dictionary<string, object?>(StringComparer.Ordinal) {
+            ["EventId"] = "payload value", ["eventid"] = 9L, ["EtwReader"] = "payload reader",
+            ["EtwPayloadCollisions"] = "payload field", ["Data"] = "one", ["data"] = "two"
+        };
+        DeltaZulu.Pipeline.Inputs.Windows.TraceEventSourceEventMapper.MergePayload(fields, payload);
+        EtwSourceContractNormalizer.AddTraceEventProvenance(fields);
+        Assert.AreEqual(7, fields["EventId"]);
+        Assert.AreEqual("one", fields["Data"]);
+        Assert.AreEqual("two", fields["data"]);
+        Assert.AreEqual(EtwSourceContractNormalizer.TraceEventReader, fields["EtwReader"]);
+        var collisions = Assert.IsInstanceOfType<Dictionary<string, object?>>(fields["EtwPayloadCollisions"]);
+        Assert.HasCount(4, collisions);
+        Assert.AreEqual("payload value", collisions["EventId"]);
+        Assert.AreEqual(9L, collisions["eventid"]);
+        Assert.AreEqual("payload reader", collisions["EtwReader"]);
+        Assert.AreEqual("payload field", collisions["EtwPayloadCollisions"]);
+    }
+
     private static NativeEtwEnvelope CreateEnvelope(int opcode = 67, int version = 3, long keywords = 0x10, int eventId = 0) => new()
     {
         ProviderGuid = Guid.Parse("90cbdc39-4a3e-11d1-84f4-0000f80464e3"),

@@ -70,9 +70,13 @@ public sealed class AuditdEventAssembler
             ["RawEvent"] = records.Select(r => r.RawLine).ToArray()
         };
 
+        var declarations = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var group in records.GroupBy(r => r.Type, StringComparer.OrdinalIgnoreCase))
         {
             var values = group.Select(NormalizeRecord).ToList();
+            // The assembler owns the top-level group representation, regardless
+            // of the scalar shapes of the group's individual payload members.
+            declarations[group.Key] = "dynamic";
             if (MultiInstanceRecordTypes.Contains(group.Key))
             {
                 eventFields[group.Key] = values;
@@ -96,7 +100,9 @@ public sealed class AuditdEventAssembler
             RawPreserved = true
         };
 
-        return new SourceEvent(metadata, eventFields);
+        return new SourceEvent(metadata, eventFields) {
+            NativeSchema = "LinuxAuditd.AssembledEvent", DeclaredFieldTypes = declarations
+        };
     }
 
     private static Dictionary<string, object?> NormalizeRecord(AuditdRecord record)

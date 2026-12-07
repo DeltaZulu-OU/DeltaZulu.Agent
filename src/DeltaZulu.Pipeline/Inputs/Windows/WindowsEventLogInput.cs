@@ -413,7 +413,7 @@ public sealed class WindowsEventLogInput : ISourceInput
         }
 
         return WindowsSourceEventMapper.FromDictionary(fields, "WindowsEventLog", logName, nameof(WindowsEventLogInput))
-            with { DeclaredFieldTypes = declarations };
+            with { NativeSchema = "WindowsEventLog.Native", DeclaredFieldTypes = declarations };
     }
 
     // XML extraction establishes lexical string declarations only for values it

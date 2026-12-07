@@ -47,7 +47,7 @@ public sealed class LightweightSyslogParser
             RawPreserved = true
         };
 
-        return new SourceEvent(metadata, fields);
+        return new SourceEvent(metadata, fields) { NativeSchema = "LinuxSyslog.Native" };
     }
 
     private static void ApplyEnvelope(SyslogEnvelope envelope, IDictionary<string, object?> fields)

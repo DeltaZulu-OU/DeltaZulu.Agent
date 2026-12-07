@@ -211,8 +211,9 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 }
 
                 var sourceSubscription = source.Select(sourceEvent => {
-                    var conflicts = normalizer.FindReceivingConflicts(sourceEvent);
-                    return (Source: conflicts.Count == 0 ? NormalizeSource(sourceEvent, normalizer) : sourceEvent, Conflicts: conflicts);
+                    var incoming = DeclaredFieldNormalizer.PrepareIncoming(sourceEvent);
+                    var conflicts = normalizer.FindReceivingConflicts(incoming);
+                    return (Source: conflicts.Count == 0 ? NormalizeSource(incoming, normalizer) : incoming, Conflicts: conflicts);
                 }).Subscribe(
                     candidate => {
                         if (candidate.Conflicts.Count > 0)
@@ -226,7 +227,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                         }
 
                         Interlocked.Exchange(ref capturedSource, candidate.Source);
-                        TryNotifyKqlRows(kqlRows, rows => rows.OnNext(normalizer.CreateQueryRow(candidate.Source.ToKqlRow())));
+                        TryNotifyKqlRows(kqlRows, rows => rows.OnNext(normalizer.CreateQueryRow(candidate.Source.ToKqlRow(), candidate.Source.DeclaredFieldTypes)));
                     },
                     error => {
                         // Notify `observer` first: Rx's Subscribe(onNext, onError, onCompleted)
@@ -650,15 +651,15 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
     {
         // A previously reported loss is evidence about an earlier conversion.
         // Do not reinterpret that field using a different declared type.
-        var candidates = source.Fields.Where(pair => source.ConversionLosses?.ContainsKey(pair.Key) != true)
+        var candidates = source.Fields.Where(pair => source.ConversionLosses?.ContainsKey(pair.Key) != true &&
+                source.DeclaredFieldTypes?.ContainsKey(pair.Key) != true)
             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
         var (normalized, losses) = normalizer.Normalize(candidates);
         var fields = new Dictionary<string, object?>(normalized, StringComparer.Ordinal);
-        if (source.ConversionLosses is not null)
-        {
-            foreach (var name in source.ConversionLosses.Keys)
-                fields.Add(name, source.Fields[name]);
-        }
+        foreach (var field in source.Fields)
+            if (source.DeclaredFieldTypes?.ContainsKey(field.Key) == true ||
+                source.ConversionLosses?.ContainsKey(field.Key) == true)
+                fields.Add(field.Key, field.Value);
         var provenance = source.ConversionLosses is null
             ? new Dictionary<string, ForwardConversionLoss>(StringComparer.Ordinal)
             : new Dictionary<string, ForwardConversionLoss>(source.ConversionLosses, StringComparer.Ordinal);

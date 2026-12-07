@@ -180,6 +180,80 @@ public sealed class DeclaredFieldNormalizerTests
     }
 
     [TestMethod]
+    public void Execute_ValidatesIncomingDeclarationWithoutReceivingDeclaration()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.incoming-only",
+            Input = new ResourceInputContract { Table = "Source" },
+            Filter = new ResourceFilter { Query = "Source" }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["widened"] = 42, ["invalid"] = "42", ["RawEvent"] = "original evidence"
+        }) {
+            DeclaredFieldTypes = new Dictionary<string, string> { ["widened"] = "long", ["invalid"] = "long" }
+        };
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
+        Assert.AreEqual(42L, wire.Fields["widened"]);
+        Assert.IsNull(wire.Fields["invalid"]);
+        Assert.AreEqual("long", wire.DeclaredFieldTypes!["invalid"]);
+        Assert.AreEqual("Unrepresentable", wire.ConversionLosses!["invalid"].Reason);
+        Assert.AreEqual("original evidence", wire.Fields["RawEvent"]);
+        Assert.AreEqual("42", source.Fields["invalid"]);
+    }
+
+    [TestMethod]
+    public void Execute_SyslogNativeContractAppliesWithoutReceivingSchema()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var source = new DeltaZulu.Pipeline.Inputs.Syslog.LightweightSyslogParser()
+            .Parse("<34>1 2026-07-01T10:00:00Z host app 0042 - - uid=0007", "syslog");
+        var profile = new ResourceProfile {
+            Id = "test.syslog-declarations",
+            Input = new ResourceInputContract { Table = "Source" },
+            Filter = new ResourceFilter { Query = "Source" }
+        };
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
+        Assert.AreEqual("string", wire.DeclaredFieldTypes!["ProcId"]);
+        Assert.AreEqual("int", wire.DeclaredFieldTypes["ProcessId"]);
+        Assert.AreEqual("datetime", wire.DeclaredFieldTypes["Timestamp"]);
+        Assert.AreEqual("0042", wire.Fields["ProcId"]);
+        Assert.AreEqual(42, wire.Fields["ProcessId"]);
+        Assert.AreEqual(DateTimeKind.Utc, Assert.IsInstanceOfType<DateTime>(wire.Fields["Timestamp"]).Kind);
+        var extracted = Assert.IsInstanceOfType<IReadOnlyDictionary<string, object?>>(wire.Fields["ExtractedData"]);
+        Assert.AreEqual("0007", extracted["uid"]);
+    }
+
+    [TestMethod]
+    public void Execute_AuditdDeclaresAdditionalRecordGroupsAsDynamic()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var assembler = new DeltaZulu.Pipeline.Inputs.Auditd.AuditdEventAssembler();
+        var record = new DeltaZulu.Pipeline.Inputs.Auditd.AuditdRecordParser()
+            .Parse("type=USER_AUTH msg=audit(1710000000.123:42): uid=1000");
+        var source = assembler.Accept(record, flushImmediately: true)!;
+        var profile = new ResourceProfile {
+            Id = "test.auditd-declarations",
+            Input = new ResourceInputContract { Table = "Source" },
+            Filter = new ResourceFilter { Query = "Source" }
+        };
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
+        Assert.AreEqual("dynamic", wire.DeclaredFieldTypes!["USER_AUTH"]);
+        Assert.AreEqual("string", wire.DeclaredFieldTypes["ID"]);
+        Assert.AreEqual("dynamic", wire.DeclaredFieldTypes["RawEvent"]);
+        Assert.AreEqual("1710000000.123:42", wire.Fields["ID"]);
+    }
+
+    [TestMethod]
     public void Execute_BareTablePreservesDeclaredConversionsAndLossesThroughForward()
     {
         using var executor = new ResourceKqlProfileExecutor();

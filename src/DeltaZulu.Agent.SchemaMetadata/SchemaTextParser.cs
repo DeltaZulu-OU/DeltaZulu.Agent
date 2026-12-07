@@ -102,7 +102,9 @@ public static class SchemaTextParser
                 ("RelatedActivityId", "guid"),
                 ("Channel", "int"),
                 ("ProcessorId", "int"),
-                ("PayloadLength", "int")
+                ("PayloadLength", "int"),
+                ("EtwReader", "string"),
+                ("EtwPayloadCollisions", "dynamic")
             ], schema),
             "LinuxSyslog.Native" => CreateFields([
                 ("RawMessage", "string"),

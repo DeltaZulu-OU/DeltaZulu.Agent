@@ -42,7 +42,8 @@ internal static class TraceEventSessionObservable
 
                     var fields = TraceEventSourceEventMapper.ToDictionary(data, selectedPayloadFields, out var payloadMaterialization);
                     projectionWarnings.Report(data, selectedPayloadFields, payloadMaterialization, metrics);
-                    observer.OnNext(WindowsSourceEventMapper.FromDictionary(fields, "WindowsEtw", sourceName, sourceInput));
+                    observer.OnNext(WindowsSourceEventMapper.FromDictionary(fields, "WindowsEtw", sourceName, sourceInput)
+                        with { NativeSchema = "WindowsEtw.Native" });
                     metrics?.IncrementEtwEventsEmitted();
                 }
                 catch (Exception ex)

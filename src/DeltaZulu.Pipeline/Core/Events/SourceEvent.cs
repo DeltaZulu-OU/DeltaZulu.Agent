@@ -6,6 +6,10 @@ public sealed record SourceEvent(
     ResourceMetadata Metadata,
     IReadOnlyDictionary<string, object?> Fields)
 {
+    /// <summary>Named native acquisition contract, supplied by the decoder.
+    /// The query boundary expands this contract into declarations for present fields.</summary>
+    public string? NativeSchema { get; init; }
+
     /// <summary>Authoritative declarations supplied by the acquisition or extraction boundary, not inferred from CLR values.</summary>
     public IReadOnlyDictionary<string, string>? DeclaredFieldTypes { get; init; }
 

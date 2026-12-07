@@ -14,6 +14,17 @@ public sealed class DeclaredFieldNormalizer
 {
     private readonly Dictionary<string, ScalarSymbol> _types = new(StringComparer.Ordinal);
 
+    // Reuse the existing native schema catalogue; producers name their contract
+    // instead of maintaining a second set of scalar declarations.
+    private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> NativeDeclarations =
+        new[] { "eventlog", "etw", "syslog", "auditd" }.ToDictionary(
+            YamlResourceProfileLoader.DefaultInputSchema,
+            family => (IReadOnlyDictionary<string, string>)SchemaTextParser
+                .Parse("Source", YamlResourceProfileLoader.DefaultInputSchema(family), family)
+                .Fields.Where(field => field.Origin != "RuntimeEnvelope")
+                .ToDictionary(field => field.Name, field => field.KqlType, StringComparer.Ordinal),
+            StringComparer.Ordinal);
+
     public DeclaredFieldNormalizer(SchemaDescriptor schema)
     {
         ArgumentNullException.ThrowIfNull(schema);
@@ -56,6 +67,64 @@ public sealed class DeclaredFieldNormalizer
         return receiving;
     }
 
+    internal static SourceEvent PrepareIncoming(SourceEvent source)
+    {
+        if (source.NativeSchema is null && source.DeclaredFieldTypes is null)
+            return source;
+
+        var declarations = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (source.NativeSchema is not null)
+        {
+            if (!NativeDeclarations.TryGetValue(source.NativeSchema, out var native))
+                throw new ArgumentException($"Unknown native acquisition contract '{source.NativeSchema}'.", nameof(source));
+            foreach (var field in source.Fields)
+                if (native.TryGetValue(field.Key, out var type))
+                    declarations.Add(field.Key, type);
+        }
+
+        if (source.DeclaredFieldTypes is not null)
+        {
+            foreach (var field in source.DeclaredFieldTypes)
+            {
+                var type = KqlTypes.FromName(field.Value)?.Name
+                    ?? throw new ArgumentException($"Unknown incoming declaration '{field.Value}' for '{field.Key}'.", nameof(source));
+                if (declarations.TryGetValue(field.Key, out var existing) && existing != type)
+                    throw new ArgumentException($"Incoming declaration for '{field.Key}' contradicts the native acquisition contract.", nameof(source));
+                if (!source.Fields.Keys.Contains(field.Key, StringComparer.Ordinal))
+                    throw new ArgumentException($"Incoming declaration identifies absent field '{field.Key}'.", nameof(source));
+                declarations[field.Key] = type;
+            }
+        }
+
+        var fields = new Dictionary<string, object?>(source.Fields, StringComparer.Ordinal);
+        Dictionary<string, ForwardConversionLoss>? newLosses = null;
+        foreach (var declaration in declarations)
+        {
+            if (source.ConversionLosses?.TryGetValue(declaration.Key, out var prior) == true)
+            {
+                if (prior.DeclaredType != declaration.Value)
+                    throw new ArgumentException($"Incoming declaration for '{declaration.Key}' contradicts previous conversion loss.", nameof(source));
+                continue;
+            }
+
+            // Convert decoded carriers according to the incoming declaration,
+            // not the receiving profile. Existing historical loss is immutable.
+            var type = KqlTypes.FromName(declaration.Value)!;
+            KqlTypes.TryNormalize(fields[declaration.Key], type, out var normalized, out var reason);
+            fields[declaration.Key] = normalized.Value;
+            if (reason != KqlLossReason.None)
+            {
+                newLosses ??= source.ConversionLosses is null
+                    ? new Dictionary<string, ForwardConversionLoss>(StringComparer.Ordinal)
+                    : new Dictionary<string, ForwardConversionLoss>(source.ConversionLosses, StringComparer.Ordinal);
+                newLosses.Add(declaration.Key, new ForwardConversionLoss { DeclaredType = type.Name, Reason = reason.ToString() });
+            }
+        }
+
+        return source with { Fields = fields, DeclaredFieldTypes = declarations,
+            ConversionLosses = newLosses ?? source.ConversionLosses };
+    }
+
     internal IReadOnlyList<ForwardSchemaConflict> FindReceivingConflicts(SourceEvent source)
     {
         // A relay must not discard an earlier receiving-schema diagnostic.
@@ -88,7 +157,7 @@ public sealed class DeclaredFieldNormalizer
 
     /// <summary>Materialize declared scalar defaults for evaluation only.
     /// The original source row and its loss/absence maps remain unchanged.</summary>
-    internal IDictionary<string, object> CreateQueryRow(IDictionary<string, object?> sourceRow)
+    internal IDictionary<string, object> CreateQueryRow(IDictionary<string, object?> sourceRow, IReadOnlyDictionary<string, string>? incoming = null)
     {
         var row = DictionaryCoercion.ToKqlDictionary(sourceRow);
         foreach (var field in _types)
@@ -96,6 +165,10 @@ public sealed class DeclaredFieldNormalizer
             if (!row.TryGetValue(field.Key, out var value) || value is null)
                 row[field.Key] = field.Value.Name == "string" ? string.Empty : null!;
         }
+        if (incoming is not null)
+            foreach (var field in incoming)
+                if (row.TryGetValue(field.Key, out var value) && value is null && field.Value == "string")
+                    row[field.Key] = string.Empty;
         return row;
     }
 

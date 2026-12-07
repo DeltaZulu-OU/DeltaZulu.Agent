@@ -23,14 +23,35 @@ internal static class TraceEventSourceEventMapper
     {
         var envelope = ToEnvelope(data);
         var payloadNames = SafePayloadNames(data);
-        var fields = new Dictionary<string, object?>(EstimateFieldCapacity(payloadNames, selectedPayloadFields), StringComparer.OrdinalIgnoreCase);
+        var fields = new Dictionary<string, object?>(EstimateFieldCapacity(payloadNames, selectedPayloadFields), StringComparer.Ordinal);
         envelope.AddTo(fields);
         fields["EventName"] = data.EventName;
 
-        payloadMaterialization = PayloadMaterializer.AddSelected(data, payloadNames, selectedPayloadFields, fields);
+        var payload = new Dictionary<string, object?>(StringComparer.Ordinal);
+        payloadMaterialization = PayloadMaterializer.AddSelected(data, payloadNames, selectedPayloadFields, payload);
+        MergePayload(fields, payload);
         EtwSourceContractNormalizer.AddTraceEventProvenance(fields);
 
         return fields;
+    }
+
+    internal const string PayloadCollisionsField = "EtwPayloadCollisions";
+
+    internal static void MergePayload(Dictionary<string, object?> fields, IReadOnlyDictionary<string, object?> payload)
+    {
+        var reserved = new HashSet<string>(fields.Keys, StringComparer.OrdinalIgnoreCase) {
+            EtwSourceContractNormalizer.ReaderField, PayloadCollisionsField
+        };
+        Dictionary<string, object?>? collisions = null;
+        foreach (var field in payload)
+        {
+            if (reserved.Contains(field.Key))
+                (collisions ??= new Dictionary<string, object?>(StringComparer.Ordinal)).Add(field.Key, field.Value);
+            else
+                fields.Add(field.Key, field.Value);
+        }
+        if (collisions is not null)
+            fields.Add(PayloadCollisionsField, collisions);
     }
 
     private static int EstimateFieldCapacity(string[] payloadNames, IReadOnlySet<string>? selectedPayloadFields)
