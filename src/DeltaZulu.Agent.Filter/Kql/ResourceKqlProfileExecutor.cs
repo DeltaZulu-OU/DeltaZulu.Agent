@@ -210,10 +210,23 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                     disposables.Add(hub._outputSubscription);
                 }
 
-                var sourceSubscription = source.Select(sourceEvent => NormalizeSource(sourceEvent, normalizer)).Subscribe(
-                    sourceEvent => {
-                        Interlocked.Exchange(ref capturedSource, sourceEvent);
-                        TryNotifyKqlRows(kqlRows, rows => rows.OnNext(normalizer.CreateQueryRow(sourceEvent.ToKqlRow())));
+                var sourceSubscription = source.Select(sourceEvent => {
+                    var conflicts = normalizer.FindReceivingConflicts(sourceEvent);
+                    return (Source: conflicts.Count == 0 ? NormalizeSource(sourceEvent, normalizer) : sourceEvent, Conflicts: conflicts);
+                }).Subscribe(
+                    candidate => {
+                        if (candidate.Conflicts.Count > 0)
+                        {
+                            var retained = ResourceOutputRecord.FromSource(candidate.Source, profile.Id, profile.Version);
+                            var metadata = new Dictionary<string, object?>(retained.Metadata, StringComparer.OrdinalIgnoreCase) {
+                                ["queryDisposition"] = "schema-conflict"
+                            };
+                            observer.OnNext(retained with { Metadata = metadata, SchemaConflicts = candidate.Conflicts });
+                            return;
+                        }
+
+                        Interlocked.Exchange(ref capturedSource, candidate.Source);
+                        TryNotifyKqlRows(kqlRows, rows => rows.OnNext(normalizer.CreateQueryRow(candidate.Source.ToKqlRow())));
                     },
                     error => {
                         // Notify `observer` first: Rx's Subscribe(onNext, onError, onCompleted)

@@ -94,6 +94,62 @@ public sealed class DeclaredFieldNormalizerTests
         Assert.AreEqual(source.Metadata.EventUid, result.Metadata["eventUid"]);
         Assert.AreEqual("schema-conflict", result.Metadata["queryDisposition"]);
         Assert.AreSame(source.ConversionLosses, result.ConversionLosses);
+        Assert.HasCount(1, result.SchemaConflicts!);
+        Assert.AreEqual(new ReceivingSchemaConflict("value", "long", "string"), result.SchemaConflicts!.Single());
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
+        Assert.AreEqual(source.Fields["value"], wire.Fields["value"]);
+        Assert.AreEqual("original evidence", wire.Fields["RawEvent"]);
+        if (priorLoss)
+            Assert.AreEqual(source.ConversionLosses!["value"], wire.ConversionLosses!["value"]);
+        else
+            Assert.IsNull(wire.ConversionLosses);
+    }
+
+    [TestMethod]
+    public void Execute_CompatibleAndUndeclaredIncomingFieldsDoNotConflict()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.compatible",
+            Input = new ResourceInputContract { Table = "Source", Schema = "value:long" },
+            Filter = new ResourceFilter { Query = "Source | where value == 42" }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["value"] = 42L, ["lexical"] = "0042"
+        }) {
+            DeclaredFieldTypes = new Dictionary<string, string> { ["value"] = "long", ["lexical"] = "string" }
+        };
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        Assert.IsNull(result.SchemaConflicts);
+        Assert.AreEqual(42L, result.Event["value"]);
+        Assert.AreEqual("0042", result.Event["lexical"]);
+    }
+
+    [TestMethod]
+    public void Execute_PreviousNarrowingConflictPreservesRetainedCarrier()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var profile = new ResourceProfile {
+            Id = "test.narrowed",
+            Input = new ResourceInputContract { Table = "Source", Schema = "value:long" },
+            Filter = new ResourceFilter { Query = "Source | where false" }
+        };
+        var source = new SourceEvent(new ResourceMetadata(), new Dictionary<string, object?> {
+            ["value"] = 9007199254740992d
+        }) {
+            ConversionLosses = new Dictionary<string, ForwardConversionLoss> {
+                ["value"] = new() { DeclaredType = "real", Reason = "Narrowed" }
+            }
+        };
+        var result = executor.Execute(Observable.Return(source), profile)
+            .Timeout(TimeSpan.FromSeconds(5)).ToList().Wait().Single();
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(result)));
+        Assert.AreEqual(9007199254740992d, wire.Fields["value"]);
+        Assert.AreEqual(source.ConversionLosses!["value"], wire.ConversionLosses!["value"]);
+        Assert.AreEqual(new ReceivingSchemaConflict("value", "real", "long"), result.SchemaConflicts!.Single());
     }
 
     [TestMethod]

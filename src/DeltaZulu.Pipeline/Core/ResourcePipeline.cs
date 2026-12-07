@@ -45,7 +45,10 @@ public sealed class ResourcePipeline
             filtered = filtered.Do(_observations.RecordKeptAfterFilter);
         }
 
-        var enriched = filtered.Select(_enrichAfterFilter);
+        // A rejected schema must not expose the original evidence to further
+        // transformations that assume successful profile evaluation.
+        var enriched = filtered.Select(record => record.SchemaConflicts is { Count: > 0 }
+            ? record : _enrichAfterFilter(record));
 
         IObserver<ResourceOutputRecord> observer = _observations is null
             ? _sink

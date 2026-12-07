@@ -3,8 +3,14 @@ using System.Text.Json.Serialization;
 
 namespace DeltaZulu.Pipeline.Core.Events;
 
+public sealed record ReceivingSchemaConflict(string Field, string IncomingType, string ReceivingType);
+
 public sealed record ResourceOutputRecord
 {
+    [JsonPropertyName("schemaConflicts")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ReceivingSchemaConflict>? SchemaConflicts { get; init; }
+
     public const string QueryResultShapeMetadataKey = "queryResultShape";
     public const string QueryDerivedFieldsMetadataKey = "queryDerivedFields";
     public const string SourceShapedQueryResult = "source-shaped";

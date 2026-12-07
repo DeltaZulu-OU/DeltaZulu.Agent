@@ -55,6 +55,31 @@ public sealed class DeclaredFieldNormalizer
         return receiving;
     }
 
+    internal IReadOnlyList<ReceivingSchemaConflict> FindReceivingConflicts(SourceEvent source)
+    {
+        var conflicts = new List<ReceivingSchemaConflict>();
+
+        void Check(string field, string incomingType)
+        {
+            if (_types.TryGetValue(field, out var receiving)
+                && !StringComparer.Ordinal.Equals(KqlTypes.FromName(incomingType)?.Name, receiving.Name))
+            {
+                var conflict = new ReceivingSchemaConflict(field, incomingType, receiving.Name);
+                if (!conflicts.Contains(conflict))
+                    conflicts.Add(conflict);
+            }
+        }
+
+        if (source.DeclaredFieldTypes is not null)
+            foreach (var declaration in source.DeclaredFieldTypes)
+                Check(declaration.Key, declaration.Value);
+        if (source.ConversionLosses is not null)
+            foreach (var loss in source.ConversionLosses)
+                Check(loss.Key, loss.Value.DeclaredType);
+
+        return conflicts;
+    }
+
     public string GetDeclaredType(string field) => _types[field].Name;
 
     /// <summary>Materialize declared scalar defaults for evaluation only.

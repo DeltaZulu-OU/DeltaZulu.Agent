@@ -148,6 +148,41 @@ public sealed class PipelineIntegrationTests
         Assert.IsTrue(sink.Disposed);
     }
 
+    [TestMethod]
+    public void ResourcePipeline_SchemaConflictRetainedAndCountedSeparately()
+    {
+        using var executor = new DeltaZulu.Agent.Filter.Kql.ResourceKqlProfileExecutor();
+        var profile = CreateProfile();
+        profile.Input.Schema = "label:string";
+        profile.Filter = new ResourceFilter { Query = "Source | where label == 'keep'" };
+        var conflict = CreateEvent("conflict") with {
+            DeclaredFieldTypes = new Dictionary<string, string> { ["label"] = "long" },
+            Fields = new Dictionary<string, object?> { ["label"] = 42L, ["EventId"] = 1, ["ProviderName"] = "TestProvider" }
+        };
+        var input = new TestInput([conflict, CreateEvent("drop"), CreateEvent("keep")]);
+        var sink = new RecordingSink();
+        var observations = new AgentObservationAccumulator();
+        var enriched = 0;
+        var pipeline = new ResourcePipeline(input, source => executor.Execute(source, profile), sink, observations,
+            record => { enriched++; return record; });
+        using var subscription = pipeline.Start(TestContext.CancellationToken);
+
+        Assert.HasCount(2, sink.Records);
+        Assert.AreEqual(42L, sink.Records[0].Event["label"]);
+        Assert.HasCount(1, sink.Records[0].SchemaConflicts!);
+        Assert.AreEqual("keep", sink.Records[1].Event["label"]);
+        Assert.AreEqual(1, enriched);
+        var counts = observations.SnapshotPipelineCounts(new CollectorObservationMetadata {
+            AgentId = "test-agent", HostId = "test-host"
+        }).Single();
+        Assert.AreEqual(3L, counts.ReadCount);
+        Assert.AreEqual(1L, counts.KeptAfterFilterCount);
+        Assert.AreEqual(1L, counts.SchemaConflictCount);
+        Assert.AreEqual(1L, counts.DiscardedCount);
+        Assert.AreEqual(2L, counts.ForwardedCount);
+        Assert.AreEqual(1L, counts.ToOutputRecord().Event["schemaConflictCount"]);
+    }
+
     private static ResourceProfile CreateProfile(string id = "test") => new() {
         SchemaVersion = 1,
         Id = id,

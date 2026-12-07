@@ -15,7 +15,12 @@ public sealed class AgentObservationAccumulator
 
     public void RecordForwardFailed(ResourceOutputRecord record) => Increment(LogTelemetryKey.FromOutputRecord(record), counts => counts.ForwardFailedCount++);
 
-    public void RecordKeptAfterFilter(ResourceOutputRecord record) => Increment(LogTelemetryKey.FromOutputRecord(record), counts => counts.KeptAfterFilterCount++);
+    public void RecordKeptAfterFilter(ResourceOutputRecord record) => Increment(LogTelemetryKey.FromOutputRecord(record), counts => {
+        if (record.SchemaConflicts is { Count: > 0 })
+            counts.SchemaConflictCount++;
+        else
+            counts.KeptAfterFilterCount++;
+    });
 
     public void RecordRead(SourceEvent source) => Increment(LogTelemetryKey.FromSourceEvent(source), counts => counts.ReadCount++);
 
@@ -66,13 +71,15 @@ public sealed class AgentObservationAccumulator
         public long ForwardFailedCount { get; set; }
         public long KeptAfterFilterCount { get; set; }
         public long ReadCount { get; set; }
+        public long SchemaConflictCount { get; set; }
 
         public PipelineCountsObservation ToObservation(LogTelemetryKey key, CollectorObservationMetadata metadata) => new() {
             LogKey = key,
             Metadata = metadata,
             ReadCount = ReadCount,
             KeptAfterFilterCount = KeptAfterFilterCount,
-            DiscardedCount = Math.Max(0, ReadCount - KeptAfterFilterCount),
+            SchemaConflictCount = SchemaConflictCount,
+            DiscardedCount = Math.Max(0, ReadCount - KeptAfterFilterCount - SchemaConflictCount),
             ForwardedCount = ForwardedCount,
             ForwardFailedCount = ForwardFailedCount
         };
