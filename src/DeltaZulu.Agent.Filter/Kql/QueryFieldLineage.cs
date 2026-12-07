@@ -16,10 +16,12 @@ public sealed class QueryFieldLineage
     public string? SourceFor(string output) => !_supported ? null
         : _columns.TryGetValue(output, out var source) ? source : _identity ? output : null;
 
-    public static QueryFieldLineage Compile(string query, string table)
+    public static QueryFieldLineage Compile(string query, string table) =>
+        Compile(KustoCode.Parse(query), table);
+
+    internal static QueryFieldLineage Compile(KustoCode code, string table)
     {
         var result = new QueryFieldLineage();
-        var code = KustoCode.Parse(query);
         if (code.GetDiagnostics().Any() || code.Syntax is not QueryBlock block ||
             block.Statements.Count != 1 ||
             block.Statements[0].Element is not ExpressionStatement statement ||

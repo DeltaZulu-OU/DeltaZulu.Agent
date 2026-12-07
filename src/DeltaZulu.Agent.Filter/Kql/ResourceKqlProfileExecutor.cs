@@ -19,10 +19,35 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
 {
     private static readonly Lazy<bool> ScalarFunctionsRegistered = new(RegisterScalarFunctions, LazyThreadSafetyMode.ExecutionAndPublication);
 
+    private readonly bool _interactive;
     private readonly Lock _gate = new();
     private readonly List<IDisposable> _subscriptions = [];
     private readonly List<string> _temporaryQueryFiles = [];
     private int _disposed;
+
+    public ResourceKqlProfileExecutor(bool interactive = false) => _interactive = interactive;
+
+    public void ValidateProfile(ResourceProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        if (!profile.Enabled || _interactive)
+            return;
+
+        const string observableName = "Source";
+        var table = string.IsNullOrWhiteSpace(profile.Input.Table) ? observableName : profile.Input.Table;
+        var query = string.IsNullOrWhiteSpace(profile.Filter.Query) ? table : profile.Filter.Query;
+        string? normalized = null;
+        try
+        {
+            _ = DeclaredFieldNormalizer.ForProfile(table, profile);
+            normalized = NormalizeQueryForRxKql(query, table, observableName);
+            _ = ProductionQueryAdmission.Compile(normalized, observableName);
+        }
+        catch (Exception ex)
+        {
+            throw CreateQueryException(profile.Id, KqlQueryFailureStage.ProductionAdmission, query, normalized, ex);
+        }
+    }
 
     /// <summary>
     /// Normalizes Kusto syntax aliases that are not accepted by Microsoft.Rx.Kql.
@@ -156,6 +181,19 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
             {
                 observer.OnError(CreateQueryException(profile.Id, KqlQueryFailureStage.ShimNormalization, originalQuery, null, ex));
                 return Disposable.Empty;
+            }
+
+            if (!_interactive)
+            {
+                try
+                {
+                    lineage = ProductionQueryAdmission.Compile(normalizedQuery, observableName);
+                }
+                catch (Exception ex)
+                {
+                    observer.OnError(CreateQueryException(profile.Id, KqlQueryFailureStage.ProductionAdmission, originalQuery, normalizedQuery, ex));
+                    return Disposable.Empty;
+                }
             }
 
             var queryPath = CreateTemporaryQueryFile(profile.Id, normalizedQuery);

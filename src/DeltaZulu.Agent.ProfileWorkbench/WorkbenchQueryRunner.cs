@@ -16,7 +16,7 @@ public sealed class WorkbenchQueryRunner
         }
 
         using var cts = new CancellationTokenSource(timeout);
-        using var executor = new ResourceKqlProfileExecutor();
+        using var executor = new ResourceKqlProfileExecutor(interactive: true);
         using var completed = new ManualResetEventSlim();
 
         var profile = CloneProfileForQuery(request.Document.Profile, request.Query, request.Source.Table);
@@ -76,7 +76,7 @@ public sealed class WorkbenchQueryRunner
             return NoopDisposable.Instance;
         }
 
-        var executor = new ResourceKqlProfileExecutor();
+        var executor = new ResourceKqlProfileExecutor(interactive: true);
         var profile = CloneProfileForQuery(request.Document.Profile, request.Query, request.Source.Table);
         var read = 0L;
         var matched = 0L;

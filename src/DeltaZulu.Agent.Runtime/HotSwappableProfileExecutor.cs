@@ -41,13 +41,16 @@ internal sealed class HotSwappableProfileExecutor : IDisposable
                         return;
                     }
 
+                    _executor.ValidateProfile(profile);
                     _currentProfile = profile;
                     activeProfile.Disposable = _executor.Execute(events, profile, cancellationToken).Subscribe(observer);
                 }
             }
 
+            void OnProfileValidating(object? sender, ResourceProfile profile) => _executor.ValidateProfile(profile);
             void OnProfileChanged(object? sender, ResourceProfile profile) => ActivateProfile(profile);
 
+            _profiles.ProfileValidating += OnProfileValidating;
             _profiles.ProfileChanged += OnProfileChanged;
 
             try
@@ -56,6 +59,7 @@ internal sealed class HotSwappableProfileExecutor : IDisposable
             }
             catch (Exception ex)
             {
+                _profiles.ProfileValidating -= OnProfileValidating;
                 _profiles.ProfileChanged -= OnProfileChanged;
                 activeProfile.Dispose();
                 events.Dispose();
@@ -100,6 +104,7 @@ internal sealed class HotSwappableProfileExecutor : IDisposable
                     stopped = true;
                 }
 
+                _profiles.ProfileValidating -= OnProfileValidating;
                 _profiles.ProfileChanged -= OnProfileChanged;
                 sourceSubscription.Dispose();
                 activeProfile.Dispose();

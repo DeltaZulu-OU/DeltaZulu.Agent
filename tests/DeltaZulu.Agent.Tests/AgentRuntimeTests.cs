@@ -264,6 +264,37 @@ public sealed class AgentRuntimeTests
         Assert.AreEqual("replacement", sink.Records[1].Metadata["profileId"]);
     }
 
+    [TestMethod]
+    public void ReloadableProfile_RejectsUnsupportedQueryWithoutReplacingActiveProfile()
+    {
+        using var source = new Subject<SourceEvent>();
+        var input = new ObservableInput(source);
+        var sink = new RecordingSink();
+        using var executor = new DeltaZulu.Agent.Filter.Kql.ResourceKqlProfileExecutor();
+        var initial = CreateProfile("initial");
+        var reloads = new ProfileReloadSource(initial);
+        var runtime = new AgentRuntime([new ProfileBinding(input, initial, executor, reloads)], sink);
+        var run = Task.Run(() => runtime.Run(TestContext.CancellationToken));
+        Assert.IsTrue(input.Opened.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+        try
+        {
+            source.OnNext(CreateEvent("before"));
+            var invalid = CreateProfile("invalid");
+            invalid.Filter = new ResourceFilter { Query = "Source | limit 1" };
+            Assert.ThrowsExactly<DeltaZulu.Agent.Filter.Kql.KqlQueryExecutionException>(() => reloads.NotifyProfileChanged(invalid));
+            Assert.AreSame(initial, reloads.Current);
+            source.OnNext(CreateEvent("after"));
+        }
+        finally
+        {
+            source.OnCompleted();
+        }
+        Assert.IsTrue(run.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+        Assert.IsTrue(run.Result.Success);
+        Assert.HasCount(2, sink.Records);
+        Assert.IsTrue(sink.Records.All(record => Equals(record.Metadata["profileId"], "initial")));
+    }
+
     private static ResourceProfile CreateProfile(string id = "test", bool mandatory = true) => new() {
         SchemaVersion = 1,
         Id = id,

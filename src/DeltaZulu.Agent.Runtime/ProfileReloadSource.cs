@@ -21,11 +21,15 @@ public sealed class ProfileReloadSource
         }
     }
 
+    internal event EventHandler<ResourceProfile>? ProfileValidating;
     public event EventHandler<ResourceProfile>? ProfileChanged;
 
     public void NotifyProfileChanged(ResourceProfile validatedProfile)
     {
         ArgumentNullException.ThrowIfNull(validatedProfile);
+        // Validate before publishing a replacement; a rejected query leaves
+        // both the current profile and its active subscription intact.
+        ProfileValidating?.Invoke(this, validatedProfile);
         lock (_lock)
         {
             _current = validatedProfile;

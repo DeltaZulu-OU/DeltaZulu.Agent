@@ -5,6 +5,9 @@ namespace DeltaZulu.Pipeline.Core.Abstractions;
 
 public interface IProfileExecutor : IDisposable
 {
+    /// <summary>Validate the profile before acquisition or reload. Executors without a query contract may leave this empty.</summary>
+    void ValidateProfile(ResourceProfile profile) { }
+
     IObservable<ResourceOutputRecord> Execute(
         IObservable<SourceEvent> source,
         ResourceProfile profile,

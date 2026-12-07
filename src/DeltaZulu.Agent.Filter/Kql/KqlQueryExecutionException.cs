@@ -6,6 +6,7 @@ namespace DeltaZulu.Agent.Filter.Kql;
 public enum KqlQueryFailureStage
 {
     ShimNormalization,
+    ProductionAdmission,
     RxKqlParsing,
     RxKqlExecution
 }
@@ -38,6 +39,7 @@ public sealed class KqlQueryExecutionException : Exception
 
     private static string FormatStage(KqlQueryFailureStage stage) => stage switch {
         KqlQueryFailureStage.ShimNormalization => "Agent shim normalization",
+        KqlQueryFailureStage.ProductionAdmission => "production query admission",
         KqlQueryFailureStage.RxKqlParsing => "Rx.Kql parsing",
         KqlQueryFailureStage.RxKqlExecution => "Rx.Kql execution",
         _ => stage.ToString()

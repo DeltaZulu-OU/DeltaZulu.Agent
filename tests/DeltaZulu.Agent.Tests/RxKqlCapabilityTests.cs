@@ -85,9 +85,56 @@ public sealed class RxKqlCapabilityTests
         Assert.IsFalse(failure.Message.Contains(query, StringComparison.Ordinal));
     }
 
-    private static IList<ResourceOutputRecord> Execute(string query, string table = "Source", string profileId = "rxkql.capability")
+    [TestMethod]
+    [DataRow("Source | summarize count()")]
+    [DataRow("Source | take 1")]
+    [DataRow("Source | limit 1")]
+    [DataRow("Source | join (Source) on Value")]
+    [DataRow("Source | union Source")]
+    [DataRow("Source | sort by Value")]
+    [DataRow("Source | project-away Label")]
+    [DataRow("Source | extend Now = now()")]
+    [DataRow("Source | extend Name = getprocessname(Value)")]
+    [DataRow("Other | where Value == 2")]
+    public void ProductionAdmissionRejectsUnqualifiedQueryBeforeSourceSubscription(string query)
     {
         using var executor = new ResourceKqlProfileExecutor();
+        var subscribed = false;
+        var input = Observable.Defer(() => {
+            subscribed = true;
+            return Observable.Empty<SourceEvent>();
+        });
+        var profile = new ResourceProfile {
+            Id = "production.admission",
+            Input = new ResourceInputContract { Table = "Source" },
+            Filter = new ResourceFilter { Query = query }
+        };
+        var error = Assert.ThrowsExactly<KqlQueryExecutionException>(() =>
+            executor.Execute(input, profile).ToList().Wait());
+        Assert.AreEqual(KqlQueryFailureStage.ProductionAdmission, error.Stage);
+        Assert.IsFalse(subscribed);
+    }
+
+    [TestMethod]
+    public void ProductionAdmissionAcceptsAllShippedProfileSyntaxAndLineage()
+    {
+        using var executor = new ResourceKqlProfileExecutor();
+        var files = Directory.EnumerateFiles("profiles", "*.yaml", SearchOption.AllDirectories).ToArray();
+        Assert.IsTrue(files.Length >= 104);
+        var errors = new List<string>();
+        foreach (var file in files)
+        {
+            var profile = new YamlResourceProfileLoader().LoadFile(file);
+            profile.Enabled = true;
+            try { executor.ValidateProfile(profile); }
+            catch (Exception ex) { errors.Add($"{file}: {ex.GetBaseException().Message}"); }
+        }
+        Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors));
+    }
+
+    private static IList<ResourceOutputRecord> Execute(string query, string table = "Source", string profileId = "rxkql.capability")
+    {
+        using var executor = new ResourceKqlProfileExecutor(interactive: true);
         var profile = new ResourceProfile {
             Id = profileId,
             Version = "1.0.0",

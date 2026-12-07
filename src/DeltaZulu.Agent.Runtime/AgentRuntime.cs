@@ -58,6 +58,7 @@ public sealed class AgentRuntime
 
         try
         {
+            binding.Executor.ValidateProfile(binding.ProfileReloads?.Current ?? binding.Profile);
             using var subscription = pipeline.Start(cancellationToken);
             completed.Wait(cancellationToken);
         }
@@ -160,6 +161,7 @@ public sealed class AgentRuntime
             _observations,
             ResourceOutputEnricher.EnrichAfterFilter);
 
+        binding.Executor.ValidateProfile(binding.ProfileReloads?.Current ?? binding.Profile);
         using var subscription = pipeline.Start(cancellationToken);
         completed.Wait(cancellationToken);
 
