@@ -33,6 +33,13 @@ public sealed record ResourceOutputRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ForwardSourceContext? ForwardContext { get; init; }
 
+    [JsonPropertyName("queryFailure")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? QueryFailure { get; init; }
+
+    [JsonIgnore]
+    public DeltaZulu.Pipeline.Core.Observability.LogTelemetryKey? ObservationKey { get; init; }
+
     public const string QueryResultShapeMetadataKey = "queryResultShape";
     public const string QueryDerivedFieldsMetadataKey = "queryDerivedFields";
     public const string SourceShapedQueryResult = "source-shaped";
@@ -82,6 +89,7 @@ public sealed record ResourceOutputRecord
             OriginalRepresentationPreserved = source.ForwardContext is null
                 ? source.Metadata.RawPreserved : source.ForwardContext.RawPreserved,
             ForwardContext = source.ForwardContext,
+            QueryFailure = source.QueryFailure,
             Enrichment = source.Enrichment,
             DeclaredFieldTypes = source.DeclaredFieldTypes,
             SchemaConflicts = source.SchemaConflicts,

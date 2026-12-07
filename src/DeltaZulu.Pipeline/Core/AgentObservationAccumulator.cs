@@ -11,13 +11,20 @@ public sealed class AgentObservationAccumulator
     private readonly Dictionary<LogTelemetryKey, MutableCounts> _counts = [];
     private readonly Lock _gate = new();
 
-    public void RecordForwarded(ResourceOutputRecord record) => Increment(LogTelemetryKey.FromOutputRecord(record), counts => counts.ForwardedCount++);
+    public void RecordForwarded(ResourceOutputRecord record) => Increment(OutputKey(record), counts => counts.ForwardedCount++);
 
-    public void RecordForwardFailed(ResourceOutputRecord record) => Increment(LogTelemetryKey.FromOutputRecord(record), counts => counts.ForwardFailedCount++);
+    public void RecordForwardFailed(ResourceOutputRecord record) => Increment(OutputKey(record), counts => counts.ForwardFailedCount++);
 
-    public void RecordKeptAfterFilter(ResourceOutputRecord record) => Increment(LogTelemetryKey.FromOutputRecord(record), counts => {
+    private static LogTelemetryKey OutputKey(ResourceOutputRecord record) =>
+        record.ObservationKey ?? LogTelemetryKey.FromOutputRecord(record);
+
+    public void RecordFiltered(SourceEvent source) => Increment(LogTelemetryKey.FromSourceEvent(source), counts => counts.DiscardedCount++);
+
+    public void RecordKeptAfterFilter(ResourceOutputRecord record) => Increment(OutputKey(record), counts => {
         if (record.SchemaConflicts is { Count: > 0 })
             counts.SchemaConflictCount++;
+        else if (record.QueryFailure is not null)
+            counts.QueryFailureCount++;
         else
             counts.KeptAfterFilterCount++;
     });
@@ -72,6 +79,8 @@ public sealed class AgentObservationAccumulator
         public long KeptAfterFilterCount { get; set; }
         public long ReadCount { get; set; }
         public long SchemaConflictCount { get; set; }
+        public long DiscardedCount { get; set; }
+        public long QueryFailureCount { get; set; }
 
         public PipelineCountsObservation ToObservation(LogTelemetryKey key, CollectorObservationMetadata metadata) => new() {
             LogKey = key,
@@ -79,7 +88,9 @@ public sealed class AgentObservationAccumulator
             ReadCount = ReadCount,
             KeptAfterFilterCount = KeptAfterFilterCount,
             SchemaConflictCount = SchemaConflictCount,
-            DiscardedCount = Math.Max(0, ReadCount - KeptAfterFilterCount - SchemaConflictCount),
+            DiscardedCount = DiscardedCount,
+            QueryFailureCount = QueryFailureCount,
+            UnclassifiedCount = Math.Max(0, ReadCount - KeptAfterFilterCount - SchemaConflictCount - DiscardedCount - QueryFailureCount),
             ForwardedCount = ForwardedCount,
             ForwardFailedCount = ForwardFailedCount
         };

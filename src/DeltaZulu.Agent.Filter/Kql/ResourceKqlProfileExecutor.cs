@@ -8,6 +8,7 @@ using DeltaZulu.Forward;
 using DeltaZulu.Pipeline.Core.Abstractions;
 using DeltaZulu.Pipeline.Core.Events;
 using DeltaZulu.Pipeline.Core.Profiles;
+using DeltaZulu.Pipeline.Core.Observability;
 
 namespace DeltaZulu.Agent.Filter.Kql;
 
@@ -147,9 +148,13 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
     }
 
     public IObservable<ResourceOutputRecord> Execute(
-                    IObservable<SourceEvent> source,
-        ResourceProfile profile,
-        CancellationToken cancellationToken = default)
+        IObservable<SourceEvent> source, ResourceProfile profile,
+        CancellationToken cancellationToken = default) =>
+        Execute(source, profile, cancellationToken, null);
+
+    public IObservable<ResourceOutputRecord> Execute(
+        IObservable<SourceEvent> source, ResourceProfile profile,
+        CancellationToken cancellationToken, Action<SourceEvent>? onFiltered)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(profile);
@@ -203,6 +208,8 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
             // cancellation) so exactly one of them wins, regardless of which fires first.
             var terminalSignaled = 0;
             SourceEvent? capturedSource = null;
+            ResourceOutputRecord? capturedResult = null;
+            string? capturedFailure = null;
 
             var kqlRows = new Subject<IDictionary<string, object>>();
             disposables.Add(kqlRows);
@@ -213,7 +220,28 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 // Otherwise synchronous or finite sources can complete the Subject before the hub sees events.
                 var hub = KqlNodeHub.FromFiles(
                     kqlRows,
-                    kqlOutput => OnKqlOutput(kqlOutput, profile, observer, capturedSource, lineage, normalizer, _interactive),
+                    kqlOutput => {
+                        if (_interactive)
+                        {
+                            OnKqlOutput(kqlOutput, profile, observer, capturedSource, lineage, normalizer, true);
+                            return;
+                        }
+                        if (capturedSource is null || capturedResult is not null)
+                        {
+                            capturedFailure = "output-shape-error";
+                            return;
+                        }
+                        try
+                        {
+                            capturedResult = PreserveProductionEvidence(
+                                kqlOutput.Output.ToDictionary(k => k.Key, v => (object?)v.Value, StringComparer.Ordinal),
+                                capturedSource, profile, lineage, normalizer);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+                        {
+                            capturedFailure = "output-shape-error";
+                        }
+                    },
                     observableName,
                     queryPath);
 
@@ -231,6 +259,11 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 }
 
                 hub._node.KqlKqlQueryFailed += (_, args) => {
+                    if (!_interactive && capturedSource is not null)
+                    {
+                        capturedFailure = "evaluation-error";
+                        return;
+                    }
                     if (Interlocked.Exchange(ref terminalSignaled, 1) == 0)
                     {
                         observer.OnError(CreateQueryException(profile.Id, KqlQueryFailureStage.RxKqlExecution, originalQuery, normalizedQuery, args.Exception));
@@ -254,8 +287,11 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                     var collision = !_interactive && conflicts.Count == 0
                         ? lineage.NonIdentityWrites.FirstOrDefault(name => incoming.Fields.ContainsKey(name))
                         : null;
-                    return (Source: conflicts.Count == 0 && collision is null ? NormalizeSource(incoming, normalizer) : incoming,
-                        Conflicts: conflicts, Collision: collision);
+                    if (!_interactive && incoming.Fields.Keys.Any(name => name.Equals("_metadata", StringComparison.OrdinalIgnoreCase)))
+                        collision ??= "_metadata";
+                    var failure = incoming.QueryFailure ?? (collision is null ? null : "output-collision");
+                    return (Original: sourceEvent, Source: conflicts.Count == 0 && failure is null ? NormalizeSource(incoming, normalizer) : incoming,
+                        Conflicts: conflicts, Failure: failure);
                 }).Subscribe(
                     candidate => {
                         if (candidate.Conflicts.Count > 0)
@@ -264,23 +300,38 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                             var metadata = new Dictionary<string, object?>(retained.Metadata, StringComparer.OrdinalIgnoreCase) {
                                 ["queryDisposition"] = "schema-conflict"
                             };
-                            observer.OnNext(retained with { Metadata = metadata, SchemaConflicts = candidate.Conflicts });
+                            observer.OnNext(retained with { Metadata = metadata, SchemaConflicts = candidate.Conflicts,
+                                ObservationKey = LogTelemetryKey.FromSourceEvent(candidate.Original) });
                             return;
                         }
 
-                        if (candidate.Collision is not null)
+                        var key = LogTelemetryKey.FromSourceEvent(candidate.Original);
+                        if (candidate.Failure is not null)
                         {
-                            var retained = ResourceOutputRecord.FromSource(candidate.Source, profile.Id, profile.Version);
-                            var metadata = new Dictionary<string, object?>(retained.Metadata, StringComparer.OrdinalIgnoreCase) {
-                                ["queryDisposition"] = "output-collision",
-                                ["conflictingOutputField"] = candidate.Collision
-                            };
-                            observer.OnNext(retained with { Metadata = metadata });
+                            observer.OnNext(RetainQueryFailure(candidate.Source, profile, candidate.Failure) with { ObservationKey = key });
                             return;
                         }
 
                         Interlocked.Exchange(ref capturedSource, candidate.Source);
+                        capturedResult = null;
+                        capturedFailure = null;
                         TryNotifyKqlRows(kqlRows, rows => rows.OnNext(normalizer.CreateQueryRow(candidate.Source.ToKqlRow(), candidate.Source.DeclaredFieldTypes)));
+                        if (!_interactive)
+                        {
+                            // Row-local RxKql execution is synchronous; only this point
+                            // classifies a completed evaluation as an intentional drop.
+                            var result = capturedResult;
+                            var failure = capturedFailure;
+                            capturedSource = null;
+                            capturedResult = null;
+                            capturedFailure = null;
+                            if (failure is not null)
+                                observer.OnNext(RetainQueryFailure(candidate.Source, profile, failure) with { ObservationKey = key });
+                            else if (result is not null)
+                                observer.OnNext(result with { ObservationKey = key });
+                            else if (Volatile.Read(ref terminalSignaled) == 0 && !cancellationToken.IsCancellationRequested)
+                                onFiltered?.Invoke(candidate.Original);
+                        }
                     },
                     error => {
                         // Notify `observer` first: Rx's Subscribe(onNext, onError, onCompleted)
@@ -651,7 +702,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
             }
             if (!interactive && sourceEvent is not null)
             {
-                output.OnNext(PreserveProductionEvidence(projected, sourceEvent, profile, lineage));
+                output.OnNext(PreserveProductionEvidence(projected, sourceEvent, profile, lineage, normalizer));
                 return;
             }
 
@@ -706,9 +757,18 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
         }
     }
 
+    private static ResourceOutputRecord RetainQueryFailure(SourceEvent source, ResourceProfile profile, string failure)
+    {
+        var retained = ResourceOutputRecord.FromSource(source, profile.Id, profile.Version);
+        var metadata = new Dictionary<string, object?>(retained.Metadata, StringComparer.OrdinalIgnoreCase) {
+            ["queryDisposition"] = "query-failure"
+        };
+        return retained with { Metadata = metadata, QueryFailure = failure };
+    }
+
     private static ResourceOutputRecord PreserveProductionEvidence(
         IReadOnlyDictionary<string, object?> projected, SourceEvent source,
-        ResourceProfile profile, QueryFieldLineage lineage)
+        ResourceProfile profile, QueryFieldLineage lineage, DeclaredFieldNormalizer normalizer)
     {
         var record = ResourceOutputRecord.FromSource(source, profile.Id, profile.Version);
         var fields = new Dictionary<string, object?>(record.Event, StringComparer.Ordinal);
@@ -725,6 +785,8 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 continue;
 
             var original = lineage.SourceFor(field.Key);
+            if (original is not null && normalizer.IsDeclared(original) && !source.ToKqlRow().ContainsKey(original))
+                continue;
             if (original is not null && source.Fields.TryGetValue(original, out var value))
             {
                 // Use the authoritative carrier rather than a query-only default.
@@ -789,7 +851,8 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 DeclaredType = normalizer.GetDeclaredType(loss.Key)
             });
         }
-        return source with { Fields = fields, ConversionLosses = provenance };
+        return source with { Fields = fields, ConversionLosses =
+            source.ForwardContext is not null && source.ConversionLosses is null && provenance.Count == 0 ? null : provenance };
     }
 
     private static bool RegisterScalarFunctions()

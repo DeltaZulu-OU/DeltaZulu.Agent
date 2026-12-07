@@ -163,7 +163,7 @@ public sealed class PipelineIntegrationTests
         var sink = new RecordingSink();
         var observations = new AgentObservationAccumulator();
         var enriched = 0;
-        var pipeline = new ResourcePipeline(input, source => executor.Execute(source, profile), sink, observations,
+        var pipeline = new ResourcePipeline(input, source => executor.Execute(source, profile, TestContext.CancellationToken, observations.RecordFiltered), sink, observations,
             record => { enriched++; return record; });
         using var subscription = pipeline.Start(TestContext.CancellationToken);
 
@@ -207,6 +207,40 @@ public sealed class PipelineIntegrationTests
             ["ProviderName"] = "TestProvider"
         });
 
+
+    [TestMethod]
+    public void ResourcePipeline_SeparatesQueryFailureFromActualFilterDropAndContinues()
+    {
+        using var executor = new DeltaZulu.Agent.Filter.Kql.ResourceKqlProfileExecutor();
+        var profile = CreateProfile();
+        profile.Filter = new ResourceFilter { Query = "Source | where label == 'keep' | extend derived = 1" };
+        var collision = CreateEvent("keep") with {
+            Fields = new Dictionary<string, object?> { ["label"] = "keep", ["EventId"] = 1,
+                ["ProviderName"] = "TestProvider", ["derived"] = "original" }
+        };
+        var input = new TestInput([collision, CreateEvent("drop"), CreateEvent("keep")]);
+        var sink = new RecordingSink();
+        var observations = new AgentObservationAccumulator();
+        var pipeline = new ResourcePipeline(input,
+            source => executor.Execute(source, profile, TestContext.CancellationToken, observations.RecordFiltered),
+            sink, observations);
+        using var subscription = pipeline.Start(TestContext.CancellationToken);
+        Assert.HasCount(2, sink.Records);
+        Assert.AreEqual("output-collision", sink.Records[0].QueryFailure);
+        Assert.AreEqual("original", sink.Records[0].Event["derived"]);
+        Assert.IsNull(sink.Records[1].QueryFailure);
+        var wire = ForwardLogRecordCodec.Decode(ForwardLogRecordCodec.Encode(
+            ResourceOutputRecordForwardMapper.ToForwardLogRecord(sink.Records[0])));
+        Assert.AreEqual("output-collision", wire.QueryFailure);
+        var counts = observations.SnapshotPipelineCounts(new CollectorObservationMetadata {
+            AgentId = "test-agent", HostId = "test-host"
+        }).Single();
+        Assert.AreEqual(3L, counts.ReadCount);
+        Assert.AreEqual(1L, counts.DiscardedCount);
+        Assert.AreEqual(1L, counts.QueryFailureCount);
+        Assert.AreEqual(1L, counts.KeptAfterFilterCount);
+        Assert.AreEqual(0L, counts.UnclassifiedCount);
+    }
 
     [TestMethod]
     public void ResourcePipeline_AppliesRpcEnrichmentAfterFilterBeforeSink()

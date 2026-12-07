@@ -22,7 +22,7 @@ internal sealed class HotSwappableProfileExecutor : IDisposable
         _currentProfile = profiles.Current;
     }
 
-    public IObservable<ResourceOutputRecord> Execute(IObservable<SourceEvent> source, CancellationToken cancellationToken = default)
+    public IObservable<ResourceOutputRecord> Execute(IObservable<SourceEvent> source, CancellationToken cancellationToken = default, Action<SourceEvent>? onFiltered = null)
     {
         ArgumentNullException.ThrowIfNull(source);
 
@@ -43,7 +43,7 @@ internal sealed class HotSwappableProfileExecutor : IDisposable
 
                     _executor.ValidateProfile(profile);
                     _currentProfile = profile;
-                    activeProfile.Disposable = _executor.Execute(events, profile, cancellationToken).Subscribe(observer);
+                    activeProfile.Disposable = _executor.Execute(events, profile, cancellationToken, onFiltered).Subscribe(observer);
                 }
             }
 

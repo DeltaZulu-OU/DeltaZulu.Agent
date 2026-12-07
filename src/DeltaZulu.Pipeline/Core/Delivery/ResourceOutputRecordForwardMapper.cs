@@ -35,6 +35,7 @@ public static class ResourceOutputRecordForwardMapper
             QueryResultId = record.QueryResultId,
             DerivedFieldSources = record.DerivedFieldSources,
             RawPreserved = record.OriginalRepresentationPreserved,
+            QueryFailure = record.QueryFailure,
             DeclaredFieldTypes = record.DeclaredFieldTypes,
             SchemaConflicts = record.SchemaConflicts,
             ConversionLosses = record.ConversionLosses,

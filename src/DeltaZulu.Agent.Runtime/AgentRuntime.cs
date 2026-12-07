@@ -84,14 +84,16 @@ public sealed class AgentRuntime
             ? null
             : new HotSwappableProfileExecutor(binding.Executor, binding.ProfileReloads);
 
-    private static IObservable<ResourceOutputRecord> ExecuteBinding(
+    private IObservable<ResourceOutputRecord> ExecuteBinding(
         ProfileBinding binding,
         HotSwappableProfileExecutor? reloadableExecutor,
         IObservable<SourceEvent> source,
         CancellationToken cancellationToken) =>
         reloadableExecutor is null
-            ? binding.Executor.Execute(source, binding.Profile, cancellationToken)
-            : reloadableExecutor.Execute(source, cancellationToken);
+            ? binding.Executor.Execute(source, binding.Profile, cancellationToken,
+                _observations is null ? null : _observations.RecordFiltered)
+            : reloadableExecutor.Execute(source, cancellationToken,
+                _observations is null ? null : _observations.RecordFiltered);
 
     private AgentRuntimeResult HandleSingleBindingFailure(ProfileBinding binding, List<string> warnings, Exception exception)
     {

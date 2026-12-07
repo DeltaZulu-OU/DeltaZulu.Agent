@@ -164,8 +164,9 @@ public sealed class ForwarderInput : ISourceInput
             Hostname = record.Hostname ?? record.AgentId,
             IngestedAt = DateTimeOffset.UtcNow,
             ParserName = nameof(ForwarderInput),
-            // The input has no proof of original raw evidence in this record.
-            RawPreserved = false,
+            // Preserve the upstream statement; absence is still represented
+            // separately as unknown in ForwardContext.
+            RawPreserved = record.RawPreserved ?? false,
             Properties = new Dictionary<string, object?> {
                 ["forwarder"] = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) {
                     ["deliveryID"] = record.DeliveryId,
@@ -177,6 +178,7 @@ public sealed class ForwarderInput : ISourceInput
 
         return new SourceEvent(metadata, new Dictionary<string, object?>(record.Fields, StringComparer.Ordinal)) {
             ForwardContext = ForwardSourceContext.FromRecord(record),
+            QueryFailure = record.QueryFailure,
             Enrichment = record.Enrichment,
             DeclaredFieldTypes = record.DeclaredFieldTypes,
             SchemaConflicts = record.SchemaConflicts,

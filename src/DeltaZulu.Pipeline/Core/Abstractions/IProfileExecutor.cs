@@ -12,4 +12,11 @@ public interface IProfileExecutor : IDisposable
         IObservable<SourceEvent> source,
         ResourceProfile profile,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Report actual filter exclusions, never infer them from missing output.
+    /// Non-filtering executors need no special implementation.</summary>
+    IObservable<ResourceOutputRecord> Execute(
+        IObservable<SourceEvent> source, ResourceProfile profile,
+        CancellationToken cancellationToken, Action<SourceEvent>? onFiltered) =>
+        Execute(source, profile, cancellationToken);
 }
