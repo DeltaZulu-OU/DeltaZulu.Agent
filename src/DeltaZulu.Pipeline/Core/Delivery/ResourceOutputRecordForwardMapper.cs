@@ -47,7 +47,7 @@ public static class ResourceOutputRecordForwardMapper
             ParserVersion = upstream?.ParserVersion,
             RulebaseHash = upstream?.RulebaseHash,
             ParserLocationAgentId = upstream?.ParserLocationAgentId,
-            OriginAgentId = upstream is null ? sender : upstream.OriginAgentId,
+            OriginAgentId = upstream is null ? (record.AcquisitionId is null ? null : sender) : upstream.OriginAgentId,
             // The outgoing wire count includes this transmission. A relay
             // increments a reported count exactly once before durable enqueue.
             HopCount = upstream is null ? 1 : upstream.HopCount is int hops ? checked(hops + 1) : null
@@ -62,7 +62,7 @@ public static class ResourceOutputRecordForwardMapper
         }
 
         return value switch {
-            string text when !string.IsNullOrWhiteSpace(text) => text,
+            string text => string.IsNullOrWhiteSpace(text) ? null : text,
             DateTimeOffset timestamp => timestamp.ToString("O", CultureInfo.InvariantCulture),
             DateTime timestamp => timestamp.ToString("O", CultureInfo.InvariantCulture),
             _ => Convert.ToString(value, CultureInfo.InvariantCulture)

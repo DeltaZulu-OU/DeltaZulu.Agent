@@ -8,7 +8,8 @@ internal static class WindowsSourceEventMapper
         IReadOnlyDictionary<string, object?> fields,
         string sourceType,
         string sourceName,
-        string parserName)
+        string parserName,
+        bool rawPreserved = false)
     {
         var hostname = TryGet(fields, "MachineName") ?? TryGet(fields, "Computer") ?? Environment.MachineName;
         var metadata = new ResourceMetadata
@@ -18,7 +19,7 @@ internal static class WindowsSourceEventMapper
             Platform = "windows",
             Hostname = hostname,
             ParserName = parserName,
-            RawPreserved = true
+            RawPreserved = rawPreserved
         };
 
         return new SourceEvent(metadata, fields);

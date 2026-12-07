@@ -412,7 +412,8 @@ public sealed class WindowsEventLogInput : ISourceInput
             fields["Message"] = message;
         }
 
-        return WindowsSourceEventMapper.FromDictionary(fields, "WindowsEventLog", logName, nameof(WindowsEventLogInput))
+        return WindowsSourceEventMapper.FromDictionary(fields, "WindowsEventLog", logName, nameof(WindowsEventLogInput),
+                rawPreserved: fields["RawEvent"] is string { Length: > 0 })
             with { NativeSchema = "WindowsEventLog.Native", DeclaredFieldTypes = declarations };
     }
 

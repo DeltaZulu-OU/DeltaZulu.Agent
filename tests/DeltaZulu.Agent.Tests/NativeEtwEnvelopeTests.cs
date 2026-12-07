@@ -192,6 +192,20 @@ public sealed class NativeEtwEnvelopeTests
         Assert.AreEqual("payload field", collisions["EtwPayloadCollisions"]);
     }
 
+    [TestMethod]
+    public void WindowsSourceMappingDoesNotAssertUnavailableOriginalRepresentation()
+    {
+        var fields = new Dictionary<string, object?> { ["EventId"] = 42 };
+        var decoded = DeltaZulu.Pipeline.Inputs.Windows.WindowsSourceEventMapper.FromDictionary(
+            fields, "WindowsEtw", "session", "decoder");
+        Assert.IsFalse(decoded.Metadata.RawPreserved);
+        fields["RawEvent"] = "<Event/>";
+        var original = DeltaZulu.Pipeline.Inputs.Windows.WindowsSourceEventMapper.FromDictionary(
+            fields, "WindowsEventLog", "Security", "decoder", rawPreserved: true);
+        Assert.IsTrue(original.Metadata.RawPreserved);
+        Assert.AreEqual("<Event/>", original.Fields["RawEvent"]);
+    }
+
     private static NativeEtwEnvelope CreateEnvelope(int opcode = 67, int version = 3, long keywords = 0x10, int eventId = 0) => new()
     {
         ProviderGuid = Guid.Parse("90cbdc39-4a3e-11d1-84f4-0000f80464e3"),

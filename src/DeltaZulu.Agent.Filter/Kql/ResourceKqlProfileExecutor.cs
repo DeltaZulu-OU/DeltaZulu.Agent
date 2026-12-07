@@ -223,7 +223,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                     kqlOutput => {
                         if (_interactive)
                         {
-                            OnKqlOutput(kqlOutput, profile, observer, capturedSource, lineage, normalizer, true);
+                            OnKqlOutput(kqlOutput, profile, observer, capturedSource, lineage, normalizer);
                             return;
                         }
                         if (capturedSource is null || capturedResult is not null)
@@ -683,7 +683,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
 
     private static bool IsKqlIdentifierCharacter(char value) => char.IsLetterOrDigit(value) || value == '_';
 
-    private static void OnKqlOutput(KqlOutput kqlOutput, ResourceProfile profile, IObserver<ResourceOutputRecord> output, SourceEvent? sourceEvent, QueryFieldLineage lineage, DeclaredFieldNormalizer normalizer, bool interactive)
+    private static void OnKqlOutput(KqlOutput kqlOutput, ResourceProfile profile, IObserver<ResourceOutputRecord> output, SourceEvent? sourceEvent, QueryFieldLineage lineage, DeclaredFieldNormalizer normalizer)
     {
         try
         {
@@ -700,12 +700,6 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                         projected.Remove(name);
                 }
             }
-            if (!interactive && sourceEvent is not null)
-            {
-                output.OnNext(PreserveProductionEvidence(projected, sourceEvent, profile, lineage, normalizer));
-                return;
-            }
-
             var record = ResourceOutputRecord.FromKqlProjection(projected, profile.Id, profile.Version, sourceEvent?.Metadata, sourceEvent);
             if (lineage.Supported && sourceEvent is not null)
             {
@@ -777,6 +771,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
         var reasons = record.NullReasons is null ? null : new Dictionary<string, ForwardNullReason>(record.NullReasons, StringComparer.Ordinal);
         var derived = record.DerivedFieldSources is null ? new Dictionary<string, string?>(StringComparer.Ordinal)
             : new Dictionary<string, string?>(record.DerivedFieldSources, StringComparer.Ordinal);
+        var sourceRow = source.ToKqlRow();
         var added = false;
         foreach (var field in projected)
         {
@@ -785,7 +780,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 continue;
 
             var original = lineage.SourceFor(field.Key);
-            if (original is not null && normalizer.IsDeclared(original) && !source.ToKqlRow().ContainsKey(original))
+            if (original is not null && normalizer.IsDeclared(original) && !sourceRow.ContainsKey(original))
                 continue;
             if (original is not null && source.Fields.TryGetValue(original, out var value))
             {
