@@ -160,7 +160,7 @@ public sealed class ForwarderDaemonConfigurationTests
         var configPath = Path.Combine(directory.Path, "dzagent.yaml");
         File.WriteAllText(configPath, $"""
             id: test-agent
-            profilesPath: {{JsonSerializer.Serialize(profileDirectory)}}
+            profilesPath: {JsonSerializer.Serialize(profileDirectory)}
             pipeline:
               input:
                 mode: profiles
@@ -181,9 +181,9 @@ public sealed class ForwarderDaemonConfigurationTests
         File.WriteAllText(Path.Combine(profileDirectory, "invalid.yaml"), $"""
             id: invalid-admission
             name: Invalid production query
-            mandatory: {{(mandatory ? "true" : "false")}}
+            mandatory: {(mandatory ? "true" : "false")}
             resource:
-              platform: {{platform}}
+              platform: {platform}
               family: syslog
             filter:
               query: EventLog | limit 1
