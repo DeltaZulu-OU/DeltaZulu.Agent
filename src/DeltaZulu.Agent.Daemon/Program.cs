@@ -145,6 +145,8 @@ internal sealed class ForwarderDaemonService(string configPath, ILogger<Forwarde
             new EventId(4, nameof(ProfileConditionNotSatisfied)),
             "Profile '{ProfileId}' condition is not satisfied.");
 
+    internal Func<ForwarderDaemonConfiguration, IOutputWriter>? OutputSinkFactory { get; init; }
+
     private readonly List<IDisposable> _disposables = [];
     private readonly ResourceProfilePrefilter _prefilter = new(DefaultConditionEvaluators.ForCurrentPlatform());
 
@@ -155,7 +157,7 @@ internal sealed class ForwarderDaemonService(string configPath, ILogger<Forwarde
         ApplyResourceQuotas(configuration);
 
         var observations = new AgentObservationAccumulator();
-        var outputSink = CreateOutputSink(configuration);
+        var outputSink = OutputSinkFactory?.Invoke(configuration) ?? CreateOutputSink(configuration);
         _disposables.Add(outputSink);
         if (outputSink is BufferedForwarderSink sink)
         {
