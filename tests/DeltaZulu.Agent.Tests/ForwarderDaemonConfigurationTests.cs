@@ -1,4 +1,7 @@
 using DeltaZulu.Agent.Daemon;
+using DeltaZulu.Agent.Filter.Kql;
+using Microsoft.Extensions.Logging.Abstractions;
+using System.Text.Json;
 
 namespace DeltaZulu.Agent.Tests;
 
@@ -145,6 +148,63 @@ public sealed class ForwarderDaemonConfigurationTests
             YamlForwarderDaemonConfigurationLoader.Validate(configuration, "dzcollector.yaml"));
         Assert.Contains("pipeline.output.mode cannot be forward", exception.Message);
     }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task DaemonService_ReportsMandatoryAdmissionFailureButAllowsOptionalProfile(bool mandatory)
+    {
+        using var directory = new TemporaryDirectory();
+        var profileDirectory = Path.Combine(directory.Path, "profiles");
+        Directory.CreateDirectory(profileDirectory);
+        var configPath = Path.Combine(directory.Path, "dzagent.yaml");
+        File.WriteAllText(configPath, $"""
+            id: test-agent
+            profilesPath: {{JsonSerializer.Serialize(profileDirectory)}}
+            pipeline:
+              input:
+                mode: profiles
+              filter:
+                mode: profiles
+              output:
+                mode: console
+            buffer:
+              path: ./buffer
+            forwarder:
+              endpoints:
+                - host: 127.0.0.1
+                  port: 6514
+            """);
+        // Admission runs before the syslog file is opened, so the fixture
+        // does not depend on host log files or on a listening network port.
+        var platform = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsLinux() ? "linux" : "portable";
+        File.WriteAllText(Path.Combine(profileDirectory, "invalid.yaml"), $"""
+            id: invalid-admission
+            name: Invalid production query
+            mandatory: {{(mandatory ? "true" : "false")}}
+            resource:
+              platform: {{platform}}
+              family: syslog
+            filter:
+              query: EventLog | limit 1
+            """);
+
+        using var service = new ForwarderDaemonService(configPath, NullLogger<ForwarderDaemonService>.Instance);
+        await service.StartAsync(TestContext.CancellationToken);
+        var execution = service.ExecuteTask!;
+        if (mandatory)
+        {
+            await Assert.ThrowsExactlyAsync<KqlQueryExecutionException>(async () =>
+                await execution.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+        }
+        else
+        {
+            await execution.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+            Assert.IsTrue(execution.IsCompletedSuccessfully);
+        }
+    }
+
+    public TestContext TestContext { get; set; }
 
     private sealed class TemporaryDirectory : IDisposable
     {
