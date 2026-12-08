@@ -115,7 +115,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $revision = '41c32b5dd929ff3880f03de265bbee0adbf22531'
+          $revision = '177b2883d33e9361b81d9d0c4b031b6318fecfed'
           $source = Join-Path $env:RUNNER_TEMP 'durablebuffer-qualification'
           git clone --no-checkout https://github.com/DeltaZulu-OU/DeltaZulu.DurableBuffer.git $source
           git -C $source checkout --detach $revision
@@ -124,11 +124,11 @@ jobs:
           try {
             dotnet restore src/DeltaZulu.DurableBuffer/DeltaZulu.DurableBuffer.csproj --locked-mode
             if (git status --porcelain -- ':(glob)**/packages.lock.json') { throw 'DurableBuffer restore modified locks' }
-            dotnet pack src/DeltaZulu.DurableBuffer/DeltaZulu.DurableBuffer.csproj --configuration Release --no-restore -p:PackageVersion=1.0.2-qualification.41c32b5 --output $env:RXKQL_CANDIDATE_FEED
+            dotnet pack src/DeltaZulu.DurableBuffer/DeltaZulu.DurableBuffer.csproj --configuration Release --no-restore -p:PackageVersion=1.0.2-qualification.177b288 --output $env:RXKQL_CANDIDATE_FEED
           } finally {
             Pop-Location
           }
-          Get-FileHash (Join-Path $env:RXKQL_CANDIDATE_FEED 'DeltaZulu.DurableBuffer.1.0.2-qualification.41c32b5.nupkg') -Algorithm SHA256
+          Get-FileHash (Join-Path $env:RXKQL_CANDIDATE_FEED 'DeltaZulu.DurableBuffer.1.0.2-qualification.177b288.nupkg') -Algorithm SHA256
 
       - name: Restore isolated candidate consumer graph
         shell: pwsh
@@ -144,7 +144,7 @@ jobs:
           if (-not $props.Contains($forwardOriginal)) { throw 'Unexpected published Forward pin' }
           $bufferOriginal = 'Include="DeltaZulu.DurableBuffer" Version="1.0.0"'
           if (-not $props.Contains($bufferOriginal)) { throw 'Unexpected published DurableBuffer pin' }
-          $props.Replace($original, 'Include="DeltaZulu.Rx.Kql" Version="[1.0.1-qualification.d095cbe]"').Replace($forwardOriginal, 'Include="DeltaZulu.Forward" Version="[0.3.3-qualification.d8eba75]"').Replace($bufferOriginal, 'Include="DeltaZulu.DurableBuffer" Version="[1.0.2-qualification.41c32b5]"') | Set-Content Directory.Packages.props -NoNewline
+          $props.Replace($original, 'Include="DeltaZulu.Rx.Kql" Version="[1.0.1-qualification.d095cbe]"').Replace($forwardOriginal, 'Include="DeltaZulu.Forward" Version="[0.3.3-qualification.d8eba75]"').Replace($bufferOriginal, 'Include="DeltaZulu.DurableBuffer" Version="[1.0.2-qualification.177b288]"') | Set-Content Directory.Packages.props -NoNewline
           [xml]$config = Get-Content NuGet.config -Raw
           $source = $config.CreateElement('add')
           $source.SetAttribute('key', 'rxkql-candidate')
@@ -170,7 +170,7 @@ jobs:
         run: |
           python - <<'PY'
           import base64, hashlib, json, os, pathlib, subprocess
-          candidates = {"DeltaZulu.Rx.Kql": "1.0.1-qualification.d095cbe", "DeltaZulu.Forward": "0.3.3-qualification.d8eba75", "DeltaZulu.DurableBuffer": "1.0.2-qualification.41c32b5"}
+          candidates = {"DeltaZulu.Rx.Kql": "1.0.1-qualification.d095cbe", "DeltaZulu.Forward": "0.3.3-qualification.d8eba75", "DeltaZulu.DurableBuffer": "1.0.2-qualification.177b288"}
           hashes = {}
           counts = dict.fromkeys(candidates, 0)
           for package_id, version in candidates.items():
