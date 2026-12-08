@@ -97,6 +97,34 @@ public sealed class ForwarderOutputWorkerTests
     }
 
     [TestMethod]
+    public async Task RunAsync_AcceptedAckForDifferentBatchDoesNotCompleteChunk()
+    {
+        using var directory = new TemporaryDirectory();
+        var reader = new StubBufferReader();
+        var transport = new CallbackTransport(_ => new DeliveryAck {
+            BatchId = Guid.Empty,
+            Accepted = true
+        });
+        var worker = new ForwarderOutputWorker(reader, transport, new ForwarderRetryConfiguration {
+            MaxAttempts = 2,
+            BaseDelay = TimeSpan.FromMilliseconds(1),
+            MaxDelay = TimeSpan.FromMilliseconds(10)
+        });
+
+        var chunk = await CreateChunkOnDiskAsync(directory.Path);
+        await reader.EnqueueAsync(chunk);
+        reader.CompleteChannel();
+        await worker.RunAsync(TestContext.CancellationToken);
+
+        Assert.IsEmpty(reader.Completed, "An acknowledgement of a different batch cannot authorize removal of this chunk.");
+        Assert.HasCount(1, reader.DeadLettered);
+        Assert.Contains("batch", reader.DeadLettered[0].Reason!);
+        var snapshot = worker.GetSnapshot();
+        Assert.AreEqual(2L, snapshot.SendAttemptsTotal);
+        Assert.AreEqual(0L, snapshot.SendSuccessesTotal);
+    }
+
+    [TestMethod]
     public async Task RunAsync_RetriesExhausted_DeadLetters()
     {
         using var directory = new TemporaryDirectory();
