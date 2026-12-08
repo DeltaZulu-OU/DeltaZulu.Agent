@@ -119,29 +119,36 @@ public sealed class PipelineIntegrationTests
     [TestMethod]
     public void ResourcePipeline_BufferRejectionDoesNotCountAsAcceptedOutput()
     {
-        using var directory = new TemporaryDirectory();
-        using var sink = new DeltaZulu.Pipeline.Outputs.Forwarder.BufferedForwarderSink(
-            new DeltaZulu.DurableBuffer.Configuration.DurableBufferOptions {
-                StoragePath = directory.Path,
-                MaxChunkRecords = 1,
-                MaxChunkBytes = 4096,
-                MaxChunkAge = TimeSpan.FromMinutes(5)
-            }, new AcceptingTransport(), cancellationToken: TestContext.CancellationToken);
-        var observations = new AgentObservationAccumulator();
-        var pipeline = new ResourcePipeline(new TestInput([CreateEvent(new string('x', 8192)), CreateEvent("valid")]),
-            source => source.Select(item => ResourceOutputRecord.FromSource(item)),
-            sink, observations);
-        using var subscription = pipeline.Start(TestContext.CancellationToken);
+        var directory = Directory.CreateTempSubdirectory("deltazulu-output-tests-");
+        try
+        {
+            using var sink = new DeltaZulu.Pipeline.Outputs.Forwarder.BufferedForwarderSink(
+                new DeltaZulu.DurableBuffer.Configuration.DurableBufferOptions {
+                    StoragePath = directory.FullName,
+                    MaxChunkRecords = 1,
+                    MaxChunkBytes = 4096,
+                    MaxChunkAge = TimeSpan.FromMinutes(5)
+                }, new AcceptingTransport(), cancellationToken: TestContext.CancellationToken);
+            var observations = new AgentObservationAccumulator();
+            var pipeline = new ResourcePipeline(new TestInput([CreateEvent(new string('x', 8192)), CreateEvent("valid")]),
+                source => source.Select(item => ResourceOutputRecord.FromSource(item)),
+                sink, observations);
+            using var subscription = pipeline.Start(TestContext.CancellationToken);
 
-        var health = sink.GetHealthSnapshot();
-        Assert.AreEqual(1L, health.Buffer.RecordsRejectedTotal);
-        Assert.AreEqual(1L, health.Buffer.RecordsAcceptedTotal);
-        var counts = observations.SnapshotPipelineCounts(new CollectorObservationMetadata {
-            AgentId = "test-agent", HostId = "test-host"
-        }).Single();
-        Assert.AreEqual(2L, counts.ReadCount);
-        Assert.AreEqual(1L, counts.ForwardedCount,
-            "A rejected durable-buffer write must not count as accepted output.");
+            var health = sink.GetHealthSnapshot();
+            Assert.AreEqual(1L, health.Buffer.RecordsRejectedTotal);
+            Assert.AreEqual(1L, health.Buffer.RecordsAcceptedTotal);
+            var counts = observations.SnapshotPipelineCounts(new CollectorObservationMetadata {
+                AgentId = "test-agent", HostId = "test-host"
+            }).Single();
+            Assert.AreEqual(2L, counts.ReadCount);
+            Assert.AreEqual(1L, counts.ForwardedCount,
+                "A rejected durable-buffer write must not count as accepted output.");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     [TestMethod]
