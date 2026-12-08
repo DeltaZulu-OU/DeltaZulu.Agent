@@ -202,6 +202,65 @@ public sealed class PipelineIntegrationTests
     }
 
     [TestMethod]
+    public void ResourcePipeline_SourceObservationKeySurvivesDerivedProviderAlias()
+    {
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        using var mux = new ChannelOutputMultiplexer(new GatedSink(entered, release));
+        var observations = new AgentObservationAccumulator();
+        var original = CreateEvent("original");
+        var expectedKey = LogTelemetryKey.FromSourceEvent(original);
+        var pipeline = new ResourcePipeline(new TestInput([original]),
+            source => source.Select(item => {
+                var output = ResourceOutputRecord.FromSource(item);
+                var fields = new Dictionary<string, object?>(output.Event, StringComparer.Ordinal) {
+                    ["Provider"] = "derived-provider-alias"
+                };
+                return output with { Event = fields };
+            }), mux, observations);
+        using var subscription = pipeline.Start(TestContext.CancellationToken);
+        var metadata = new CollectorObservationMetadata { AgentId = "test-agent", HostId = "test-host" };
+        try
+        {
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+            var counts = observations.SnapshotPipelineCounts(metadata);
+            Assert.HasCount(1, counts);
+            Assert.AreEqual(expectedKey, counts[0].LogKey);
+            Assert.AreEqual(1L, counts[0].ReadCount);
+            Assert.AreEqual(1L, counts[0].KeptAfterFilterCount);
+            Assert.AreEqual(1L, counts[0].PendingForwardCount);
+        }
+        finally
+        {
+            release.Set();
+            mux.Complete();
+        }
+
+        Assert.IsNull(mux.Error);
+        var completed = observations.SnapshotPipelineCounts(metadata).Single();
+        Assert.AreEqual(expectedKey, completed.LogKey);
+        Assert.AreEqual(1L, completed.ForwardedCount);
+        Assert.AreEqual(0L, completed.PendingForwardCount);
+    }
+
+    [TestMethod]
+    public void ChannelOutputMultiplexer_ClosedAdmissionReportsExactlyOneRejection()
+    {
+        using var sink = new RecordingSink();
+        using var mux = new ChannelOutputMultiplexer(sink);
+        mux.Complete();
+        var output = ResourceOutputRecord.FromSource(CreateEvent("late"));
+        var outcomes = new List<OutputWriteOutcome>();
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => mux.Write(output, (_, outcome) => outcomes.Add(outcome)));
+
+        Assert.HasCount(1, outcomes);
+        Assert.AreEqual(OutputWriteOutcome.Rejected, outcomes[0]);
+        Assert.IsEmpty(sink.Records);
+        Assert.IsNull(mux.Error);
+    }
+
+    [TestMethod]
     public void ForwardLogRecord_JsonRoundTrip()
     {
         var metadata = new Dictionary<string, object?> {
