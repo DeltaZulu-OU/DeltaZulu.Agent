@@ -129,6 +129,46 @@ public sealed class PipelineIntegrationTests
     }
 
     [TestMethod]
+    public void ResourcePipeline_MultiplexerDrainTimeoutDoesNotInventOutputOutcomes()
+    {
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        using var mux = new ChannelOutputMultiplexer(new GatedSink(entered, release)) {
+            DrainTimeout = TimeSpan.FromSeconds(1)
+        };
+        var observations = new AgentObservationAccumulator();
+        var pipeline = new ResourcePipeline(new TestInput([CreateEvent("executing"), CreateEvent("queued")]),
+            source => source.Select(item => ResourceOutputRecord.FromSource(item)),
+            mux, observations);
+        using var subscription = pipeline.Start(TestContext.CancellationToken);
+        var metadata = new CollectorObservationMetadata { AgentId = "test-agent", HostId = "test-host" };
+        try
+        {
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+            mux.Complete();
+            Assert.IsInstanceOfType<TimeoutException>(mux.Error);
+            var counts = observations.SnapshotPipelineCounts(metadata).Single();
+            Assert.AreEqual(2L, counts.ForwardAttemptedCount);
+            Assert.AreEqual(2L, counts.PendingForwardCount);
+            Assert.AreEqual(0L, counts.ForwardedCount);
+            Assert.AreEqual(0L, counts.ForwardFailedCount);
+            Assert.AreEqual(0L, counts.ForwardUnresolvedCount);
+        }
+        finally
+        {
+            release.Set();
+            mux.Complete();
+        }
+
+        Assert.IsInstanceOfType<TimeoutException>(mux.Error);
+        var completed = observations.SnapshotPipelineCounts(metadata).Single();
+        Assert.AreEqual(2L, completed.ForwardedCount);
+        Assert.AreEqual(0L, completed.PendingForwardCount);
+        Assert.AreEqual(0L, completed.ForwardFailedCount);
+        Assert.AreEqual(0L, completed.ForwardUnresolvedCount);
+    }
+
+    [TestMethod]
     public void ResourcePipeline_BufferRejectionDoesNotCountAsAcceptedOutput()
     {
         var directory = Directory.CreateTempSubdirectory("deltazulu-output-tests-");

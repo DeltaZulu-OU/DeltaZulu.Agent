@@ -10,7 +10,7 @@ namespace DeltaZulu.Pipeline.Core;
 /// </summary>
 public sealed class ChannelOutputMultiplexer : IOutputWriter
 {
-    private static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(30);
+    internal TimeSpan DrainTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     private readonly record struct PendingOutput(ResourceOutputRecord Record, Action<ResourceOutputRecord, OutputWriteOutcome>? Report);
 

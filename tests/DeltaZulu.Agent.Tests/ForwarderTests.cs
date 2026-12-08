@@ -209,6 +209,63 @@ public sealed class ForwarderTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task BufferedForwarderSink_DrainTimeoutPreservesUnacknowledgedChunkAndWorkerOwnership(bool delaysCancellation)
+    {
+        using var directory = new TemporaryDirectory();
+        var transport = new GatedTransport(delaysCancellation);
+        var options = new DurableBuffer.Configuration.DurableBufferOptions {
+            StoragePath = directory.Path,
+            MaxChunkRecords = 1,
+            MaxChunkBytes = 4096,
+            MaxChunkAge = TimeSpan.FromMinutes(5)
+        };
+        using (var sink = new BufferedForwarderSink(options, transport) {
+            WorkerDrainTimeout = TimeSpan.FromSeconds(1)
+        })
+        {
+            try
+            {
+                sink.OnNext(CreateTestOutputRecord());
+                await transport.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+                if (delaysCancellation)
+                {
+                    Assert.ThrowsExactly<TimeoutException>(sink.Dispose);
+                    Assert.IsTrue(sink.GetHealthSnapshot().Transport!.IsRunning);
+                }
+                else
+                {
+                    sink.OnCompleted();
+                    Assert.IsFalse(sink.GetHealthSnapshot().Transport!.IsRunning);
+                }
+
+                Assert.IsFalse(transport.Disposed);
+                Assert.AreEqual(0L, sink.GetHealthSnapshot().Transport!.RecordsAcknowledgedTotal);
+                var outcomes = new List<OutputWriteOutcome>();
+                sink.Write(CreateTestOutputRecord(), (_, outcome) => outcomes.Add(outcome));
+                Assert.HasCount(1, outcomes);
+                Assert.AreEqual(OutputWriteOutcome.Rejected, outcomes[0]);
+            }
+            finally
+            {
+                transport.Release.TrySetResult();
+            }
+        }
+
+        Assert.IsTrue(transport.Disposed);
+        Assert.IsFalse(transport.DisposedWhileSending);
+        Assert.IsNotNull(transport.Batch);
+        var recoveredTransport = new CapturingTransport();
+        using var recovered = new BufferedForwarderSink(options, recoveredTransport);
+        recovered.OnCompleted();
+        Assert.IsNotNull(recoveredTransport.Batch);
+        Assert.AreEqual(transport.Batch.BatchId, recoveredTransport.Batch.BatchId);
+        Assert.AreEqual(transport.Batch.Records.Single().DeliveryId, recoveredTransport.Batch.Records.Single().DeliveryId);
+        Assert.AreEqual(1L, recovered.GetHealthSnapshot().Transport!.RecordsAcknowledgedTotal);
+    }
+
+    [TestMethod]
     public void BufferedForwarderSink_PermanentFailure_DeadLettersChunk()
     {
         using var directory = new TemporaryDirectory();
@@ -1070,7 +1127,7 @@ public sealed class ForwarderTests
         }
     }
 
-    private sealed class GatedTransport : IDeliveryTransport, IDisposable
+    private sealed class GatedTransport(bool delaysCancellation = false) : IDeliveryTransport, IDisposable
     {
         private int _sending;
         private int _disposed;
@@ -1078,14 +1135,17 @@ public sealed class ForwarderTests
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Disposed => Volatile.Read(ref _disposed) != 0;
         public bool DisposedWhileSending { get; private set; }
+        public ForwardLogBatch? Batch { get; private set; }
 
         public async ValueTask<DeliveryAck> SendAsync(ForwardLogBatch batch, CancellationToken cancellationToken = default)
         {
+            Batch = batch;
             Volatile.Write(ref _sending, 1);
             Entered.TrySetResult();
             try
             {
-                await Release.Task.WaitAsync(cancellationToken);
+                await Release.Task.WaitAsync(delaysCancellation ? CancellationToken.None : cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
                 return new DeliveryAck { BatchId = batch.BatchId, Accepted = true };
             }
             finally

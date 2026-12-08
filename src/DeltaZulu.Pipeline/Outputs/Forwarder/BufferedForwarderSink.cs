@@ -11,7 +11,7 @@ namespace DeltaZulu.Pipeline.Outputs.Forwarder;
 
 public sealed class BufferedForwarderSink : IOutputWriter
 {
-    private static readonly TimeSpan WorkerDrainTimeout = TimeSpan.FromSeconds(30);
+    internal TimeSpan WorkerDrainTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     private readonly CancellationToken _cancellationToken;
     private readonly string? _senderAgentId;
