@@ -337,6 +337,140 @@ public sealed class AgentRuntimeTests
         Assert.AreSame(failure, result.Error);
     }
 
+    [TestMethod]
+    public async Task MultipleBindings_MandatoryFailureStopsIdleSiblingAndPreservesOriginalError()
+    {
+        using var failedSource = new Subject<SourceEvent>();
+        using var idleSource = new Subject<SourceEvent>();
+        using var failed = new TrackedInput(failedSource);
+        using var idle = new TrackedInput(idleSource);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        var failure = new IOException("mandatory source failed");
+        var sink = new RecordingSink();
+        var executor = new PassthroughExecutor();
+        var runtime = new AgentRuntime([
+            new ProfileBinding(failed, CreateProfile("mandatory"), executor),
+            new ProfileBinding(idle, CreateProfile("idle"), executor)
+        ], sink);
+        var run = Task.Run(() => runtime.Run(cancellation.Token));
+        try
+        {
+            Assert.IsTrue(failed.Opened.Wait(TimeSpan.FromSeconds(5), cancellation.Token));
+            Assert.IsTrue(idle.Opened.Wait(TimeSpan.FromSeconds(5), cancellation.Token));
+            failedSource.OnError(failure);
+            var result = await run.WaitAsync(TimeSpan.FromSeconds(3), cancellation.Token);
+            Assert.IsFalse(result.Success);
+            Assert.AreSame(failure, result.Error);
+            Assert.IsTrue(idle.Closed.IsSet, "Runtime returned before the sibling subscription was disposed.");
+        }
+        finally
+        {
+            idleSource.OnCompleted();
+            try { await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken); }
+            catch (OperationCanceledException) { }
+        }
+    }
+
+    [TestMethod]
+    public async Task MultipleBindings_SharedWriteFailureStopsOptionalIdleProfiles()
+    {
+        using var firstSource = new Subject<SourceEvent>();
+        using var secondSource = new Subject<SourceEvent>();
+        using var first = new TrackedInput(firstSource);
+        using var second = new TrackedInput(secondSource);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        var failure = new IOException("shared output failed");
+        var sink = new RecordingSink { WriteFailure = failure };
+        var executor = new PassthroughExecutor();
+        var runtime = new AgentRuntime([
+            new ProfileBinding(first, CreateProfile("first", mandatory: false), executor),
+            new ProfileBinding(second, CreateProfile("second", mandatory: false), executor)
+        ], sink);
+        var run = Task.Run(() => runtime.Run(cancellation.Token));
+        try
+        {
+            Assert.IsTrue(first.Opened.Wait(TimeSpan.FromSeconds(5), cancellation.Token));
+            Assert.IsTrue(second.Opened.Wait(TimeSpan.FromSeconds(5), cancellation.Token));
+            firstSource.OnNext(CreateEvent("fail"));
+            var result = await run.WaitAsync(TimeSpan.FromSeconds(3), cancellation.Token);
+            Assert.IsFalse(result.Success);
+            Assert.AreSame(failure, result.Error);
+            Assert.IsTrue(first.Closed.IsSet);
+            Assert.IsTrue(second.Closed.IsSet);
+        }
+        finally
+        {
+            firstSource.OnCompleted();
+            secondSource.OnCompleted();
+            try { await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken); }
+            catch (OperationCanceledException) { }
+        }
+    }
+
+    [TestMethod]
+    public async Task MultipleBindings_CancellationWaitsForSubscriptionDisposal()
+    {
+        using var source = new Subject<SourceEvent>();
+        using var gateEntered = new ManualResetEventSlim(false);
+        using var gateRelease = new ManualResetEventSlim(false);
+        using var input = new TrackedInput(source, () => {
+            gateEntered.Set();
+            gateRelease.Wait(TimeSpan.FromSeconds(10));
+        });
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        var executor = new PassthroughExecutor();
+        var runtime = new AgentRuntime([
+            new ProfileBinding(input, CreateProfile("gated"), executor),
+            new ProfileBinding(new TestInput([]), CreateProfile("finite"), executor)
+        ], new RecordingSink());
+        var run = Task.Run(() => runtime.Run(cancellation.Token));
+        try
+        {
+            Assert.IsTrue(input.Opened.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+            cancellation.Cancel();
+            Assert.IsTrue(gateEntered.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+            Assert.AreNotSame(run, await Task.WhenAny(run, Task.Delay(250, TestContext.CancellationToken)),
+                "Runtime returned before the source subscription released its resources.");
+        }
+        finally
+        {
+            gateRelease.Set();
+        }
+        try
+        {
+            await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+            Assert.Fail("Caller cancellation must propagate.");
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            Assert.IsTrue(input.Closed.IsSet);
+        }
+    }
+
+    private sealed class TrackedInput(IObservable<SourceEvent> source, Action? beforeClose = null) : ISourceInput, IDisposable
+    {
+        public string Name => "tracked";
+        public ManualResetEventSlim Opened { get; } = new(false);
+        public ManualResetEventSlim Closed { get; } = new(false);
+
+        public IObservable<SourceEvent> Open(CancellationToken cancellationToken = default) =>
+            Observable.Create<SourceEvent>(observer => {
+                var subscription = source.Subscribe(observer);
+                Opened.Set();
+                return () => {
+                    subscription.Dispose();
+                    beforeClose?.Invoke();
+                    Closed.Set();
+                };
+            });
+
+        public void Dispose()
+        {
+            Opened.Dispose();
+            Closed.Dispose();
+        }
+    }
+
     private static ResourceProfile CreateProfile(string id = "test", bool mandatory = true) => new() {
         SchemaVersion = 1,
         Id = id,
@@ -460,6 +594,7 @@ public sealed class AgentRuntimeTests
 
         public string Name => "recording";
         public Exception? CompletionFailure { get; init; }
+        public Exception? WriteFailure { get; init; }
 
         public IReadOnlyList<ResourceOutputRecord> Records {
             get {
@@ -472,6 +607,8 @@ public sealed class AgentRuntimeTests
 
         public void OnNext(ResourceOutputRecord value)
         {
+            if (WriteFailure is not null)
+                throw WriteFailure;
             lock (_lock)
             {
                 _records.Add(value);
