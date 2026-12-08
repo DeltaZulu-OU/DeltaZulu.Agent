@@ -225,6 +225,10 @@ jobs:
       - name: Test
         run: dotnet test --configuration Release --no-build --logger "trx;LogFileName=test-results.trx" --results-directory TestResults
 
+      - name: Qualify daemon process exit status
+        shell: bash
+        run: python .github/scripts/qualify-daemon-exit.py
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v7

@@ -148,7 +148,7 @@ internal sealed class ForwarderDaemonService(string configPath, ILogger<Forwarde
     private readonly List<IDisposable> _disposables = [];
     private readonly ResourceProfilePrefilter _prefilter = new(DefaultConditionEvaluators.ForCurrentPlatform());
 
-    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var configuration = new YamlForwarderDaemonConfigurationLoader().LoadFile(configPath);
         StartingAgentDaemon(logger, configuration.Id, configPath, null);
@@ -166,7 +166,12 @@ internal sealed class ForwarderDaemonService(string configPath, ILogger<Forwarde
         var runtime = new AgentRuntime(bindings, outputSink, observations, warn: msg =>
             logger.LogWarning("{Warning}", msg));
 
-        return Task.Run(() => runtime.Run(stoppingToken), stoppingToken);
+        var result = await Task.Run(() => runtime.Run(stoppingToken), stoppingToken);
+        if (!result.Success)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(
+                result.Error ?? new InvalidOperationException("Agent runtime failed without an error.")).Throw();
+        }
     }
 
 
