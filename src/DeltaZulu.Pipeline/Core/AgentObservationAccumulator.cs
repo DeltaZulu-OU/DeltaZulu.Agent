@@ -1,3 +1,4 @@
+using DeltaZulu.Pipeline.Core.Abstractions;
 using DeltaZulu.Pipeline.Core.Events;
 using DeltaZulu.Pipeline.Core.Observability;
 
@@ -11,9 +12,20 @@ public sealed class AgentObservationAccumulator
     private readonly Dictionary<LogTelemetryKey, MutableCounts> _counts = [];
     private readonly Lock _gate = new();
 
-    public void RecordForwarded(ResourceOutputRecord record) => Increment(OutputKey(record), counts => counts.ForwardedCount++);
+    public void RecordOutputAttempt(ResourceOutputRecord record) =>
+        Increment(OutputKey(record), counts => counts.ForwardAttemptedCount++);
 
-    public void RecordForwardFailed(ResourceOutputRecord record) => Increment(OutputKey(record), counts => counts.ForwardFailedCount++);
+    public void RecordOutputOutcome(ResourceOutputRecord record, OutputWriteOutcome outcome) =>
+        Increment(OutputKey(record), outcome switch {
+            OutputWriteOutcome.Accepted => static counts => counts.ForwardedCount++,
+            OutputWriteOutcome.Rejected => static counts => {
+                counts.ForwardRejectedCount++;
+                counts.ForwardFailedCount++;
+            },
+            OutputWriteOutcome.Failed => static counts => counts.ForwardFailedCount++,
+            OutputWriteOutcome.Unresolved => static counts => counts.ForwardUnresolvedCount++,
+            _ => throw new ArgumentOutOfRangeException(nameof(outcome))
+        });
 
     private static LogTelemetryKey OutputKey(ResourceOutputRecord record) =>
         record.ObservationKey ?? LogTelemetryKey.FromOutputRecord(record);
@@ -74,8 +86,11 @@ public sealed class AgentObservationAccumulator
 
     private sealed class MutableCounts
     {
+        public long ForwardAttemptedCount { get; set; }
         public long ForwardedCount { get; set; }
         public long ForwardFailedCount { get; set; }
+        public long ForwardRejectedCount { get; set; }
+        public long ForwardUnresolvedCount { get; set; }
         public long KeptAfterFilterCount { get; set; }
         public long ReadCount { get; set; }
         public long SchemaConflictCount { get; set; }
@@ -91,8 +106,12 @@ public sealed class AgentObservationAccumulator
             DiscardedCount = DiscardedCount,
             QueryFailureCount = QueryFailureCount,
             UnclassifiedCount = Math.Max(0, ReadCount - KeptAfterFilterCount - SchemaConflictCount - DiscardedCount - QueryFailureCount),
+            ForwardAttemptedCount = ForwardAttemptedCount,
             ForwardedCount = ForwardedCount,
-            ForwardFailedCount = ForwardFailedCount
+            ForwardFailedCount = ForwardFailedCount,
+            ForwardRejectedCount = ForwardRejectedCount,
+            ForwardUnresolvedCount = ForwardUnresolvedCount,
+            PendingForwardCount = ForwardAttemptedCount - ForwardedCount - ForwardFailedCount - ForwardUnresolvedCount
         };
     }
 }

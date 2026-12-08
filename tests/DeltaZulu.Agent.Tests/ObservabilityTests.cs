@@ -38,8 +38,10 @@ public sealed class ObservabilityTests
             ReadCount = 1200,
             KeptAfterFilterCount = 1100,
             DiscardedCount = 100,
+            ForwardAttemptedCount = 1100,
             ForwardedCount = 1099,
-            ForwardFailedCount = 1
+            ForwardFailedCount = 1,
+            ForwardRejectedCount = 1
         };
 
         var record = observation.ToOutputRecord();
@@ -57,6 +59,10 @@ public sealed class ObservabilityTests
         Assert.AreEqual(100L, record.Event["discardedCount"]);
         Assert.AreEqual(1099L, record.Event["forwardedCount"]);
         Assert.AreEqual(1L, record.Event["forwardFailedCount"]);
+        Assert.AreEqual(1100L, record.Event["forwardAttemptedCount"]);
+        Assert.AreEqual(1L, record.Event["forwardRejectedCount"]);
+        Assert.AreEqual(0L, record.Event["forwardUnresolvedCount"]);
+        Assert.AreEqual(0L, record.Event["pendingForwardCount"]);
     }
 
     [TestMethod]

@@ -12,7 +12,9 @@ public sealed class ChannelOutputMultiplexer : IOutputWriter
 {
     private static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(30);
 
-    private readonly Channel<ResourceOutputRecord> _channel = Channel.CreateBounded<ResourceOutputRecord>(new BoundedChannelOptions(65_536) {
+    private readonly record struct PendingOutput(ResourceOutputRecord Record, Action<ResourceOutputRecord, OutputWriteOutcome>? Report);
+
+    private readonly Channel<PendingOutput> _channel = Channel.CreateBounded<PendingOutput>(new BoundedChannelOptions(65_536) {
         SingleReader = true,
         SingleWriter = false,
         FullMode = BoundedChannelFullMode.Wait
@@ -70,14 +72,28 @@ public sealed class ChannelOutputMultiplexer : IOutputWriter
 
             _terminal = true;
             Error = error;
+            // Publish terminal state and close admission together before the reader
+            // can abandon pending records after a sink failure.
+            _channel.Writer.TryComplete(error);
         }
-
-        // Completing the channel with the error preserves the ordering of records already
-        // accepted by the channel, while making the observer terminal as required by Rx.
-        _channel.Writer.TryComplete(error);
     }
 
-    public void OnNext(ResourceOutputRecord value) => WriteRecord(value);
+    public void OnNext(ResourceOutputRecord value) => Write(value, null);
+
+    public void Write(ResourceOutputRecord value, Action<ResourceOutputRecord, OutputWriteOutcome>? report)
+    {
+        var pending = new PendingOutput(value, report);
+        try
+        {
+            if (!_channel.Writer.TryWrite(pending))
+                _channel.Writer.WriteAsync(pending).AsTask().GetAwaiter().GetResult();
+        }
+        catch (ChannelClosedException)
+        {
+            report?.Invoke(value, OutputWriteOutcome.Rejected);
+            throw new InvalidOperationException("Cannot write to a completed output multiplexer.");
+        }
+    }
 
     private void CaptureError(Exception exception)
     {
@@ -91,15 +107,19 @@ public sealed class ChannelOutputMultiplexer : IOutputWriter
     {
         try
         {
-            await foreach (var record in _channel.Reader.ReadAllAsync().ConfigureAwait(false))
+            await foreach (var pending in _channel.Reader.ReadAllAsync().ConfigureAwait(false))
             {
-                _inner.OnNext(record);
+                _inner.Write(pending.Record, pending.Report);
             }
         }
         catch (Exception ex)
         {
             CaptureError(ex);
             CompleteChannel();
+            // The failing sink is terminal. Account for records that were admitted
+            // to the channel but never submitted to that sink.
+            while (_channel.Reader.TryRead(out var pending))
+                pending.Report?.Invoke(pending.Record, OutputWriteOutcome.Failed);
         }
 
         NotifyInnerOfTerminalState();
@@ -134,29 +154,7 @@ public sealed class ChannelOutputMultiplexer : IOutputWriter
             }
 
             _terminal = true;
-        }
-
-        _channel.Writer.TryComplete();
-    }
-
-    private void WriteRecord(ResourceOutputRecord record)
-    {
-        if (_channel.Writer.TryWrite(record))
-        {
-            return;
-        }
-
-        try
-        {
-            _channel.Writer.WriteAsync(record).AsTask().GetAwaiter().GetResult();
-        }
-        catch (ChannelClosedException)
-        {
-            throw new InvalidOperationException("Cannot write to a completed output multiplexer.");
-        }
-        catch (InvalidOperationException)
-        {
-            throw new InvalidOperationException("Cannot write to a completed output multiplexer.");
+            _channel.Writer.TryComplete();
         }
     }
 }

@@ -61,17 +61,30 @@ public sealed class NdjsonFileSink : IOutputWriter
         }
     }
 
-    public void OnNext(ResourceOutputRecord value)
-    {
-        lock (_lock)
-        {
-            if (_disposed)
-            {
-                return;
-            }
+    public void OnNext(ResourceOutputRecord value) => Write(value, null);
 
-            JsonSerializer.Serialize(_stream, value, _jsonOptions);
-            _stream.WriteByte((byte)'\n');
+    public void Write(ResourceOutputRecord value, Action<ResourceOutputRecord, OutputWriteOutcome>? report)
+    {
+        bool accepted;
+        try
+        {
+            lock (_lock)
+            {
+                accepted = !_disposed;
+                if (accepted)
+                {
+                    JsonSerializer.Serialize(_stream, value, _jsonOptions);
+                    _stream.WriteByte((byte)'\n');
+                }
+            }
         }
+        catch
+        {
+            // Serialization or I/O may fail after some bytes have been written.
+            report?.Invoke(value, OutputWriteOutcome.Unresolved);
+            throw;
+        }
+
+        report?.Invoke(value, accepted ? OutputWriteOutcome.Accepted : OutputWriteOutcome.Rejected);
     }
 }

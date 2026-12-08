@@ -64,11 +64,13 @@ public sealed class ResourcePipeline
     {
         private readonly IOutputWriter _inner;
         private readonly AgentObservationAccumulator _observations;
+        private readonly Action<ResourceOutputRecord, OutputWriteOutcome> _report;
 
         public ForwardingObservationSink(IOutputWriter inner, AgentObservationAccumulator observations)
         {
             _inner = inner;
             _observations = observations;
+            _report = observations.RecordOutputOutcome;
         }
 
         public void OnCompleted() => _inner.OnCompleted();
@@ -77,16 +79,8 @@ public sealed class ResourcePipeline
 
         public void OnNext(ResourceOutputRecord value)
         {
-            try
-            {
-                _inner.OnNext(value);
-                _observations.RecordForwarded(value);
-            }
-            catch
-            {
-                _observations.RecordForwardFailed(value);
-                throw;
-            }
+            _observations.RecordOutputAttempt(value);
+            _inner.Write(value, _report);
         }
     }
 }

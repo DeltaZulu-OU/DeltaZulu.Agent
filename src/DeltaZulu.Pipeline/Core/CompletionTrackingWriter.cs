@@ -66,4 +66,7 @@ public sealed class CompletionTrackingWriter : IOutputWriter
     }
 
     public void OnNext(ResourceOutputRecord value) => _inner.OnNext(value);
+
+    public void Write(ResourceOutputRecord value, Action<ResourceOutputRecord, OutputWriteOutcome>? report) =>
+        _inner.Write(value, report);
 }

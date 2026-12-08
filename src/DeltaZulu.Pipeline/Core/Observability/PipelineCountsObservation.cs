@@ -14,12 +14,20 @@ public sealed record PipelineCountsObservation
     public long SchemaConflictCount { get; init; }
     public long QueryFailureCount { get; init; }
     public long UnclassifiedCount { get; init; }
+    public long ForwardAttemptedCount { get; init; }
+    /// <summary>Local sink acceptance, not disk durability or receiver acknowledgement.</summary>
     public long ForwardedCount { get; init; }
+    /// <summary>Definite unsuccessful local output attempts, including explicit rejections.</summary>
     public long ForwardFailedCount { get; init; }
+    /// <summary>Explicit rejections; a subset of ForwardFailedCount.</summary>
+    public long ForwardRejectedCount { get; init; }
+    public long ForwardUnresolvedCount { get; init; }
+    /// <summary>Attempts without an observed outcome, including queued and executing writes.</summary>
+    public long PendingForwardCount { get; init; }
 
     public ResourceOutputRecord ToOutputRecord() => new() {
         Metadata = ObservationRecord.MetadataWithKind(Metadata, RecordKind),
-        Event = new Dictionary<string, object?>(12, StringComparer.OrdinalIgnoreCase) {
+        Event = new Dictionary<string, object?>(16, StringComparer.OrdinalIgnoreCase) {
             ["sourceType"] = LogKey.SourceType,
             ["channel"] = LogKey.Channel,
             ["provider"] = LogKey.Provider,
@@ -30,8 +38,12 @@ public sealed record PipelineCountsObservation
             ["schemaConflictCount"] = SchemaConflictCount,
             ["queryFailureCount"] = QueryFailureCount,
             ["unclassifiedCount"] = UnclassifiedCount,
+            ["forwardAttemptedCount"] = ForwardAttemptedCount,
             ["forwardedCount"] = ForwardedCount,
-            ["forwardFailedCount"] = ForwardFailedCount
+            ["forwardFailedCount"] = ForwardFailedCount,
+            ["forwardRejectedCount"] = ForwardRejectedCount,
+            ["forwardUnresolvedCount"] = ForwardUnresolvedCount,
+            ["pendingForwardCount"] = PendingForwardCount
         }
     };
 }

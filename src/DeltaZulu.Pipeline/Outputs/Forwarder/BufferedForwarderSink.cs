@@ -1,4 +1,5 @@
 using DeltaZulu.DurableBuffer;
+using DeltaZulu.DurableBuffer.Abstractions;
 using DeltaZulu.DurableBuffer.Configuration;
 using DeltaZulu.Forward;
 using DeltaZulu.Pipeline.Core.Abstractions;
@@ -93,17 +94,41 @@ public sealed class BufferedForwarderSink : IOutputWriter
         Console.Error.Flush();
     }
 
-    public void OnNext(ResourceOutputRecord value)
+    public void OnNext(ResourceOutputRecord value) => Write(value, null);
+
+    public void Write(ResourceOutputRecord value, Action<ResourceOutputRecord, OutputWriteOutcome>? report)
     {
-        if (Volatile.Read(ref _disposed) != 0)
+        if (Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _stopped) != 0)
         {
+            report?.Invoke(value, OutputWriteOutcome.Rejected);
             return;
         }
 
-        var result = _host.Writer.WriteAsync(
-            ResourceOutputRecordForwardMapper.ToForwardLogRecord(value, _senderAgentId),
-            _cancellationToken).AsTask().GetAwaiter().GetResult();
+        ForwardLogRecord record;
+        try
+        {
+            record = ResourceOutputRecordForwardMapper.ToForwardLogRecord(value, _senderAgentId);
+        }
+        catch
+        {
+            report?.Invoke(value, OutputWriteOutcome.Failed);
+            throw;
+        }
 
+        BufferWriteResult result;
+        try
+        {
+            result = _host.Writer.WriteAsync(record, _cancellationToken).AsTask().GetAwaiter().GetResult();
+        }
+        catch
+        {
+            // A write can throw during chunk rotation after appending the record.
+            // No definitive acceptance or rejection is established in that case.
+            report?.Invoke(value, OutputWriteOutcome.Unresolved);
+            throw;
+        }
+
+        report?.Invoke(value, result.IsAccepted ? OutputWriteOutcome.Accepted : OutputWriteOutcome.Rejected);
         if (!result.IsAccepted)
         {
             Console.Error.WriteLine($"forwarder buffer rejected record: {result.Status}");

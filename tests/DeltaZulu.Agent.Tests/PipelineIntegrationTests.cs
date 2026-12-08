@@ -81,11 +81,18 @@ public sealed class PipelineIntegrationTests
             new ProfileBinding(input2, CreateProfile("profile-2"), executor)
         };
 
-        var runtime = new AgentRuntime(bindings, sink);
+        var observations = new AgentObservationAccumulator();
+        var runtime = new AgentRuntime(bindings, sink, observations);
         var result = runtime.Run(TestContext.CancellationToken);
 
         Assert.IsTrue(result.Success);
         Assert.HasCount(3, sink.Records);
+        var counts = observations.SnapshotPipelineCounts(new CollectorObservationMetadata {
+            AgentId = "test-agent", HostId = "test-host"
+        }).Single();
+        Assert.AreEqual(3L, counts.ForwardAttemptedCount);
+        Assert.AreEqual(3L, counts.ForwardedCount);
+        Assert.AreEqual(0L, counts.PendingForwardCount);
     }
 
     [TestMethod]
@@ -103,8 +110,11 @@ public sealed class PipelineIntegrationTests
         try
         {
             Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
-            Assert.AreEqual(0L, observations.SnapshotPipelineCounts(metadata).Single().ForwardedCount,
+            var counts = observations.SnapshotPipelineCounts(metadata).Single();
+            Assert.AreEqual(0L, counts.ForwardedCount,
                 "Admission to the channel is not sink acceptance.");
+            Assert.AreEqual(1L, counts.ForwardAttemptedCount);
+            Assert.AreEqual(1L, counts.PendingForwardCount);
         }
         finally
         {
@@ -113,7 +123,9 @@ public sealed class PipelineIntegrationTests
         }
 
         Assert.IsNull(mux.Error);
-        Assert.AreEqual(1L, observations.SnapshotPipelineCounts(metadata).Single().ForwardedCount);
+        var completed = observations.SnapshotPipelineCounts(metadata).Single();
+        Assert.AreEqual(1L, completed.ForwardedCount);
+        Assert.AreEqual(0L, completed.PendingForwardCount);
     }
 
     [TestMethod]
@@ -144,11 +156,49 @@ public sealed class PipelineIntegrationTests
             Assert.AreEqual(2L, counts.ReadCount);
             Assert.AreEqual(1L, counts.ForwardedCount,
                 "A rejected durable-buffer write must not count as accepted output.");
+            Assert.AreEqual(2L, counts.ForwardAttemptedCount);
+            Assert.AreEqual(1L, counts.ForwardFailedCount);
+            Assert.AreEqual(1L, counts.ForwardRejectedCount);
+            Assert.AreEqual(0L, counts.PendingForwardCount);
+            Assert.AreEqual(0L, counts.ForwardUnresolvedCount);
         }
         finally
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    [TestMethod]
+    public void ResourcePipeline_TerminalSinkFailureAccountsForAbandonedQueue()
+    {
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        using var mux = new ChannelOutputMultiplexer(new GatedSink(entered, release, fail: true));
+        var observations = new AgentObservationAccumulator();
+        var pipeline = new ResourcePipeline(new TestInput([CreateEvent("first"), CreateEvent("second"), CreateEvent("third")]),
+            source => source.Select(item => ResourceOutputRecord.FromSource(item)),
+            mux, observations);
+        using var subscription = pipeline.Start(TestContext.CancellationToken);
+        var metadata = new CollectorObservationMetadata { AgentId = "test-agent", HostId = "test-host" };
+        try
+        {
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+            Assert.AreEqual(3L, observations.SnapshotPipelineCounts(metadata).Single().PendingForwardCount);
+        }
+        finally
+        {
+            release.Set();
+            mux.Complete();
+        }
+
+        Assert.IsNotNull(mux.Error);
+        var counts = observations.SnapshotPipelineCounts(metadata).Single();
+        Assert.AreEqual(3L, counts.ForwardAttemptedCount);
+        Assert.AreEqual(0L, counts.ForwardedCount);
+        Assert.AreEqual(3L, counts.ForwardFailedCount);
+        Assert.AreEqual(0L, counts.ForwardRejectedCount);
+        Assert.AreEqual(0L, counts.PendingForwardCount);
+        Assert.AreEqual(0L, counts.ForwardUnresolvedCount);
     }
 
     [TestMethod]
@@ -408,7 +458,7 @@ public sealed class PipelineIntegrationTests
         { }
     }
 
-    private sealed class GatedSink(ManualResetEventSlim entered, ManualResetEventSlim release) : IOutputWriter
+    private sealed class GatedSink(ManualResetEventSlim entered, ManualResetEventSlim release, bool fail = false) : IOutputWriter
     {
         public string Name => "gated";
 
@@ -417,6 +467,8 @@ public sealed class PipelineIntegrationTests
             entered.Set();
             if (!release.Wait(TimeSpan.FromSeconds(15)))
                 throw new TimeoutException("Test did not release the sink.");
+            if (fail)
+                throw new InvalidOperationException("Intentional sink failure.");
         }
 
         public void OnCompleted() { }
