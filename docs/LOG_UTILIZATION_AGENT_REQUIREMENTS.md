@@ -76,19 +76,25 @@ Required body fields:
 | `readCount` | Number of events read into the agent pipeline. |
 | `keptAfterFilterCount` | Number of events that survived local filtering. |
 | `discardedCount` | Number of events read but discarded locally. |
-| `forwardedCount` | Number of events emitted to the sink/spool/relay boundary. |
-| `forwardFailedCount` | Number of events that failed forwarding. |
+| `forwardAttemptedCount` | Number of submitted local output attempts (output records, not unique acquisitions). |
+| `forwardedCount` | Number of records accepted by the configured local sink/buffer, not necessarily persisted or remotely acknowledged. |
+| `forwardFailedCount` | Definitively unsuccessful local output attempts, including rejections. |
+| `forwardRejectedCount` | Explicit rejections, a subset of `forwardFailedCount`. |
+| `forwardUnresolvedCount` | Attempts with no definitive local acceptance or failure established. |
+| `pendingForwardCount` | Attempts still waiting for a reported outcome, including queued and executing writes. |
+| `schemaConflictCount` | Records retained due to schema conflict, separately from successful filtering. |
+| `queryFailureCount` | Records retained due to query evaluation failure. |
+| `unclassifiedCount` | Read occurrences without a classified filter outcome within the current observation scope. |
 
 `keptAfterFilterCount` must be used instead of `retainedCount`; retention is a server/storage concept.
 
 Count consistency target:
 
 ```text
-readCount = keptAfterFilterCount + discardedCount
-keptAfterFilterCount = forwardedCount + forwardFailedCount + pendingForwardCount
+forwardAttemptedCount = forwardedCount + forwardFailedCount + forwardUnresolvedCount + pendingForwardCount
 ```
 
-`pendingForwardCount` is optional for the first version, but should be added if asynchronous buffering makes forwarded versus failed status unavailable by the end of the observation window.
+Apply the output conservation equation only to consistent observation scopes. Rejection is not an extra term. Source-read counts and output attempts may diverge due to fan-out or retention of failed evaluations; do not infer unique acquisition or window-scoped conservation from these cumulative counters. The current daemon health observation reports cumulative `recordsReadTotal` across runtime bindings, not a unique-acquisition count; `lastEventUtc` is the original timestamp of the most recently recorded read, or null when unavailable. It is not the health observation timestamp. Profile/window-specific reporting is a separate qualification obligation.
 
 ## Source health observation
 
@@ -128,7 +134,7 @@ Required body fields:
 The utilization plan requires the agent to report what crossed the agent output boundary, not what was eventually stored centrally. Therefore:
 
 - A record should count as forwarded when it is successfully emitted to the configured sink, local spool, relay, or central transport boundary.
-- A record should count as failed when the output layer definitively rejects it or exhausts retry/dead-letter policy for the current boundary.
+- A record should count as failed at the local acceptance boundary when the output layer definitively rejects or fails it. Remote retry exhaustion and dead-letter policy are separate subsequent transport/chunk outcomes, not retroactive local acceptance failures.
 - If the buffer accepts a record but delivery is still unresolved, the agent should avoid falsely counting it as centrally stored or successfully delivered to the server.
 - Buffer health metrics should be linked to forwarding observations so the server can separate collection/filter issues from output/backpressure issues.
 

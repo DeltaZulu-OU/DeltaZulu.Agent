@@ -161,6 +161,16 @@ public sealed class PipelineIntegrationTests
             Assert.AreEqual(1L, counts.ForwardRejectedCount);
             Assert.AreEqual(0L, counts.PendingForwardCount);
             Assert.AreEqual(0L, counts.ForwardUnresolvedCount);
+
+            using var diagnostics = new RecordingSink();
+            using var reporter = new DeltaZulu.Pipeline.Outputs.Forwarder.ForwarderHealthReporter(
+                sink, diagnostics, new CollectorObservationMetadata { AgentId = "test-agent", HostId = "test-host" },
+                TimeSpan.FromHours(1), observations);
+            reporter.EmitHealthSnapshot();
+            var healthRecord = diagnostics.Records.Single();
+            Assert.AreEqual(2L, healthRecord.Event["recordsReadTotal"]);
+            Assert.AreEqual(1L, healthRecord.Event["recordsAcceptedTotal"]);
+            Assert.IsNull(healthRecord.Event["lastEventUtc"]);
         }
         finally
         {
@@ -258,6 +268,24 @@ public sealed class PipelineIntegrationTests
         Assert.AreEqual(OutputWriteOutcome.Rejected, outcomes[0]);
         Assert.IsEmpty(sink.Records);
         Assert.IsNull(mux.Error);
+    }
+
+    [TestMethod]
+    public void AgentObservationAccumulator_LastReadTimestampUsesOnlyOriginalEvidence()
+    {
+        var observations = new AgentObservationAccumulator();
+        var original = CreateEvent("known");
+        var timestamp = DateTimeOffset.Parse("2026-01-15T10:09:10+02:00");
+        observations.RecordRead(original with { Metadata = original.Metadata with { OriginalTimestamp = timestamp } });
+        var known = observations.SnapshotSourceReads();
+        Assert.AreEqual(1L, known.ReadCount);
+        Assert.AreEqual(timestamp.ToUniversalTime(), known.LastEventUtc);
+        Assert.AreEqual(TimeSpan.Zero, known.LastEventUtc!.Value.Offset);
+
+        observations.RecordRead(CreateEvent("unknown", eventId: 2));
+        var unknown = observations.SnapshotSourceReads();
+        Assert.AreEqual(2L, unknown.ReadCount);
+        Assert.IsNull(unknown.LastEventUtc);
     }
 
     [TestMethod]

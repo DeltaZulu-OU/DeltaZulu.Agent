@@ -1,4 +1,5 @@
 using DeltaZulu.Agent.Runtime;
+using DeltaZulu.Pipeline.Core;
 using DeltaZulu.Pipeline.Core.Abstractions;
 using DeltaZulu.Pipeline.Core.Events;
 using DeltaZulu.Pipeline.Core.Observability;
@@ -153,15 +154,16 @@ internal sealed class ForwarderDaemonService(string configPath, ILogger<Forwarde
         StartingAgentDaemon(logger, configuration.Id, configPath, null);
         ApplyResourceQuotas(configuration);
 
+        var observations = new AgentObservationAccumulator();
         var outputSink = CreateOutputSink(configuration);
         _disposables.Add(outputSink);
         if (outputSink is BufferedForwarderSink sink)
         {
-            StartHealthReporter(configuration, sink);
+            StartHealthReporter(configuration, sink, observations);
         }
 
         var bindings = CreateBindings(configuration);
-        var runtime = new AgentRuntime(bindings, outputSink, warn: msg =>
+        var runtime = new AgentRuntime(bindings, outputSink, observations, warn: msg =>
             logger.LogWarning("{Warning}", msg));
 
         return Task.Run(() => runtime.Run(stoppingToken), stoppingToken);
@@ -401,7 +403,7 @@ internal sealed class ForwarderDaemonService(string configPath, ILogger<Forwarde
             configuration.Buffer.ToRetryConfiguration(), senderAgentId: configuration.Id);
     }
 
-    private void StartHealthReporter(ForwarderDaemonConfiguration configuration, BufferedForwarderSink sink)
+    private void StartHealthReporter(ForwarderDaemonConfiguration configuration, BufferedForwarderSink sink, AgentObservationAccumulator observations)
     {
         if (configuration.Diagnostics.IntervalSeconds is { } intervalSeconds)
         {
@@ -413,7 +415,7 @@ internal sealed class ForwarderDaemonService(string configPath, ILogger<Forwarde
                 sink,
                 diagnosticSink,
                 new CollectorObservationMetadata { AgentId = configuration.Id, HostId = Environment.MachineName },
-                TimeSpan.FromSeconds(intervalSeconds)));
+                TimeSpan.FromSeconds(intervalSeconds), observations));
         }
 
         if (!string.IsNullOrWhiteSpace(configuration.Diagnostics.SqliteFile))
@@ -425,7 +427,7 @@ internal sealed class ForwarderDaemonService(string configPath, ILogger<Forwarde
                 sink,
                 sqliteSink,
                 new CollectorObservationMetadata { AgentId = configuration.Id, HostId = Environment.MachineName },
-                TimeSpan.FromSeconds(sqliteIntervalSeconds)));
+                TimeSpan.FromSeconds(sqliteIntervalSeconds), observations));
         }
     }
 

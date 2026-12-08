@@ -335,10 +335,10 @@ ON CONFLICT(id) DO UPDATE SET
     last_output_utc = excluded.last_output_utc;
 """;
         Add(command, "$observedUtc", ObservedUtc(value));
-        Add(command, "$recordsReadTotal", TryGetLong(value.Event, "recordsAcceptedTotal"));
+        Add(command, "$recordsReadTotal", TryGetLong(value.Event, "recordsReadTotal"));
         Add(command, "$chunksReleasedTotal", TryGetLong(value.Event, "chunksReleasedTotal"));
         Add(command, "$recordsDroppedTotal", TryGetLong(value.Event, "recordsDroppedTotal"));
-        Add(command, "$lastEventUtc", ObservedUtc(value));
+        Add(command, "$lastEventUtc", TryGetFormatted(value.Event, "lastEventUtc"));
         Add(command, "$lastOutputUtc", TryGetFormatted(value.Event, "lastForwarderActivityUtc"));
         command.ExecuteNonQuery();
     }

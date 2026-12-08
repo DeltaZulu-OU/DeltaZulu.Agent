@@ -9,6 +9,8 @@ public sealed record ForwarderHealthObservation
 
     public required CollectorObservationMetadata Metadata { get; init; }
     public required ForwarderHealthSnapshot Health { get; init; }
+    public long? RecordsReadTotal { get; init; }
+    public DateTimeOffset? LastEventUtc { get; init; }
 
     public ResourceOutputRecord ToOutputRecord()
     {
@@ -40,6 +42,12 @@ public sealed record ForwarderHealthObservation
             ["chunksDeadLetteredTotal"] = Health.Buffer.ChunksDeadLetteredTotal,
             ["lastForwarderActivityUtc"] = Health.LastForwarderActivityUtc
         };
+
+        if (RecordsReadTotal is not null)
+        {
+            eventFields["recordsReadTotal"] = RecordsReadTotal;
+            eventFields["lastEventUtc"] = LastEventUtc;
+        }
 
         if (Health.Transport is { } transport)
         {

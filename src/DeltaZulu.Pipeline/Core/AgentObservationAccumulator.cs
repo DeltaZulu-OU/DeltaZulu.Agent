@@ -11,6 +11,7 @@ public sealed class AgentObservationAccumulator
 
     private readonly Dictionary<LogTelemetryKey, MutableCounts> _counts = [];
     private readonly Lock _gate = new();
+    private DateTimeOffset? _lastEventUtc;
 
     public void RecordOutputAttempt(ResourceOutputRecord record) =>
         Increment(OutputKey(record), counts => counts.ForwardAttemptedCount++);
@@ -41,7 +42,23 @@ public sealed class AgentObservationAccumulator
             counts.KeptAfterFilterCount++;
     });
 
-    public void RecordRead(SourceEvent source) => Increment(LogTelemetryKey.FromSourceEvent(source), counts => counts.ReadCount++);
+    public void RecordRead(SourceEvent source) => Increment(LogTelemetryKey.FromSourceEvent(source), counts => {
+        counts.ReadCount++;
+        _lastEventUtc = source.Metadata.OriginalTimestamp?.ToUniversalTime();
+    });
+
+    /// <summary>
+    /// Cumulative read occurrences across this accumulator, including overflow keys.
+    /// The timestamp belongs to the most recently recorded read, not the snapshot
+    /// time or the maximum event timestamp. Neither value implies unique acquisitions.
+    /// </summary>
+    public (long ReadCount, DateTimeOffset? LastEventUtc) SnapshotSourceReads()
+    {
+        lock (_gate)
+        {
+            return (_counts.Values.Sum(counts => counts.ReadCount), _lastEventUtc);
+        }
+    }
 
     public IReadOnlyList<PipelineCountsObservation> SnapshotPipelineCounts(CollectorObservationMetadata metadata)
     {
