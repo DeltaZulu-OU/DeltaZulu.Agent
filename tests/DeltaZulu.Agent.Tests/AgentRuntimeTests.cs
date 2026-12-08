@@ -510,6 +510,99 @@ public sealed class AgentRuntimeTests
         Assert.AreEqual(0L, completed.Sum(c => c.PendingForwardCount));
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SingleBinding_AsynchronousWriteFailureCannotBeSuppressed(bool observe)
+    {
+        using var source = new Subject<SourceEvent>();
+        using var input = new TrackedInput(source);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        var failure = new IOException("single-profile output failed");
+        var sink = new RecordingSink { WriteFailure = failure };
+        var observations = observe ? new AgentObservationAccumulator() : null;
+        var runtime = new AgentRuntime([
+            new ProfileBinding(input, CreateProfile("optional", mandatory: false), new PassthroughExecutor())
+        ], sink, observations);
+        var run = Task.Run(() => runtime.Run(cancellation.Token));
+        try
+        {
+            Assert.IsTrue(input.Opened.Wait(TimeSpan.FromSeconds(5), cancellation.Token));
+            try { source.OnNext(CreateEvent("fail")); }
+            catch (IOException ex) when (ReferenceEquals(ex, failure)) { }
+
+            var result = await run.WaitAsync(TimeSpan.FromSeconds(3), cancellation.Token);
+            Assert.IsFalse(result.Success);
+            Assert.AreSame(failure, result.Error);
+            Assert.IsFalse(result.Degraded);
+            if (observations is not null)
+            {
+                var counts = observations.SnapshotPipelineCounts(
+                    new CollectorObservationMetadata { AgentId = "test-agent", HostId = "test-host" }).Single();
+                Assert.AreEqual(1L, counts.ForwardAttemptedCount);
+                Assert.AreEqual(1L, counts.ForwardFailedCount);
+                Assert.AreEqual(0L, counts.PendingForwardCount);
+            }
+        }
+        finally
+        {
+            cancellation.Cancel();
+            try { await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken); }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SingleBinding_CancellationJoinsActiveOutputCallback(bool terminal)
+    {
+        using var source = new Subject<SourceEvent>();
+        using var input = new TrackedInput(source);
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        void Gate()
+        {
+            entered.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(15)))
+                throw new TimeoutException("Test output gate was not released.");
+        }
+
+        var sink = new RecordingSink {
+            BeforeWrite = terminal ? null : Gate,
+            OnTerminal = terminal ? Gate : null
+        };
+        var runtime = new AgentRuntime([
+            new ProfileBinding(input, CreateProfile(), new PassthroughExecutor())
+        ], sink);
+        var run = Task.Run(() => runtime.Run(cancellation.Token));
+        Task? producer = null;
+        try
+        {
+            Assert.IsTrue(input.Opened.Wait(TimeSpan.FromSeconds(5), cancellation.Token));
+            producer = Task.Run(() => {
+                if (terminal) source.OnCompleted();
+                else source.OnNext(CreateEvent("in-flight"));
+            });
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(5), cancellation.Token));
+            cancellation.Cancel();
+            Assert.AreNotSame(run, await Task.WhenAny(run, Task.Delay(250, TestContext.CancellationToken)),
+                "Runtime returned while the output callback still owned the sink.");
+        }
+        finally
+        {
+            release.Set();
+            if (producer is not null)
+                await producer.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+            cancellation.Cancel();
+            try { await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken); }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        }
+        Assert.IsTrue(input.Closed.IsSet);
+        Assert.IsTrue(run.IsCanceled, "Caller cancellation must propagate.");
+    }
+
     private sealed class TrackedInput(IObservable<SourceEvent> source, Action? beforeClose = null) : ISourceInput, IDisposable
     {
         public string Name => "tracked";

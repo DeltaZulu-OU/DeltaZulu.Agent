@@ -672,6 +672,88 @@ public sealed class ForwarderTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ForwarderHealthReporter_DisposeJoinsActiveEmission(bool timer)
+    {
+        using var directory = new TemporaryDirectory();
+        using var sink = new BufferedForwarderSink(new DurableBuffer.Configuration.DurableBufferOptions {
+            StoragePath = directory.Path,
+            MaxChunkRecords = 10,
+            MaxChunkBytes = 4096,
+            MaxChunkAge = TimeSpan.FromMinutes(5)
+        }, new CapturingTransport());
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        using var disposeStarted = new ManualResetEventSlim(false);
+        var diagnostic = new GatedDiagnosticSink(entered, release);
+        using var reporter = new ForwarderHealthReporter(sink, diagnostic,
+            new CollectorObservationMetadata { AgentId = "agent-01", HostId = "host-01" },
+            timer ? TimeSpan.FromMilliseconds(20) : TimeSpan.FromHours(1));
+        var emission = timer ? Task.CompletedTask : Task.Run(reporter.EmitHealthSnapshot);
+        Task? disposal = null;
+        try
+        {
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+            disposal = Task.Factory.StartNew(() => {
+                disposeStarted.Set();
+                reporter.Dispose();
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            Assert.IsTrue(disposeStarted.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+            Assert.AreNotSame(disposal, await Task.WhenAny(disposal, Task.Delay(250, TestContext.CancellationToken)),
+                "Reporter disposal returned while an emission was active.");
+            Assert.AreEqual(0, diagnostic.DisposeCount);
+            Assert.AreEqual(0, diagnostic.CompletionCount);
+        }
+        finally
+        {
+            release.Set();
+            await emission.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+            if (disposal is not null)
+                await disposal.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+        }
+        Assert.AreEqual(1, diagnostic.DisposeCount);
+        Assert.AreEqual(1, diagnostic.CompletionCount);
+        Assert.IsFalse(diagnostic.TerminatedWhileWriting);
+        var writes = diagnostic.WriteCount;
+        reporter.EmitHealthSnapshot();
+        Assert.AreEqual(writes, diagnostic.WriteCount);
+    }
+
+    private sealed class GatedDiagnosticSink(ManualResetEventSlim entered, ManualResetEventSlim release) : IOutputWriter
+    {
+        private int _active, _writes, _completed, _disposed, _premature;
+        public string Name => "gated-diagnostic";
+        public int DisposeCount => Volatile.Read(ref _disposed);
+        public int CompletionCount => Volatile.Read(ref _completed);
+        public int WriteCount => Volatile.Read(ref _writes);
+        public bool TerminatedWhileWriting => Volatile.Read(ref _premature) != 0;
+        public void OnNext(ResourceOutputRecord value)
+        {
+            Interlocked.Increment(ref _active);
+            try
+            {
+                entered.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(15)))
+                    throw new TimeoutException("Test diagnostic gate was not released.");
+                Interlocked.Increment(ref _writes);
+            }
+            finally { Interlocked.Decrement(ref _active); }
+        }
+        public void OnError(Exception error) { }
+        public void OnCompleted()
+        {
+            if (Volatile.Read(ref _active) != 0) Interlocked.Exchange(ref _premature, 1);
+            Interlocked.Increment(ref _completed);
+        }
+        public void Dispose()
+        {
+            if (Volatile.Read(ref _active) != 0) Interlocked.Exchange(ref _premature, 1);
+            Interlocked.Increment(ref _disposed);
+        }
+    }
+
+    [TestMethod]
     public void ResourceOutputRecordForwardMapper_ToForwardLogRecord_FallsBackToHostnameWhenCollectorIdMissing()
     {
         var output = new ResourceOutputRecord {
