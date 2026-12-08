@@ -985,8 +985,8 @@ public sealed class ForwarderTests
                 Transport = new ForwarderTransportSnapshot {
                     SendAttemptsTotal = 12,
                     SendSuccessesTotal = 9,
-                    RecordAttemptsTotal = 12,
-                    RecordsAcknowledgedTotal = 6,
+                    RecordAttemptsTotal = 24,
+                    RecordsAcknowledgedTotal = 18,
                     TransientFailuresTotal = 3,
                     PermanentFailuresTotal = 0,
                     ChunksDeadLetteredTotal = 0,
@@ -1015,6 +1015,8 @@ public sealed class ForwarderTests
         Assert.AreEqual(0L, record.Event["chunksDeadLetteredTotal"]);
         Assert.AreEqual(12L, record.Event["transportSendAttemptsTotal"]);
         Assert.AreEqual(9L, record.Event["transportSendSuccessesTotal"]);
+        Assert.AreEqual(24L, record.Event["transportRecordAttemptsTotal"]);
+        Assert.AreEqual(18L, record.Event["transportRecordsAcknowledgedTotal"]);
         Assert.AreEqual(3L, record.Event["transportTransientFailuresTotal"]);
         Assert.IsTrue((bool?)record.Event["transportIsRunning"]);
         Assert.AreEqual(now, record.Event["lastForwarderActivityUtc"]);
