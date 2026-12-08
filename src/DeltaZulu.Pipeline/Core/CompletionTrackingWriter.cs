@@ -25,6 +25,17 @@ public sealed class CompletionTrackingWriter : IOutputWriter
         private set;
     }
 
+    // A shared output failure is not an optional acquisition-profile failure.
+    public Exception? TerminalSinkError {
+        get {
+            lock (_lock)
+            {
+                return field;
+            }
+        }
+        private set;
+    }
+
     public string Name => _inner.Name;
 
     public void Dispose()
@@ -37,6 +48,13 @@ public sealed class CompletionTrackingWriter : IOutputWriter
             if (_completeInner)
             {
                 _inner.OnCompleted();
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            lock (_lock)
+            {
+                TerminalSinkError ??= ex;
             }
         }
         finally
@@ -57,6 +75,13 @@ public sealed class CompletionTrackingWriter : IOutputWriter
             if (_completeInner)
             {
                 _inner.OnError(error);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            lock (_lock)
+            {
+                TerminalSinkError ??= ex;
             }
         }
         finally

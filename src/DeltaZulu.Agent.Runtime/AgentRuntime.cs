@@ -68,7 +68,15 @@ public sealed class AgentRuntime
         }
         catch (Exception ex)
         {
-            return HandleSingleBindingFailure(binding, warnings, ex);
+            return writer.TerminalSinkError is { } sinkError
+                ? new AgentRuntimeResult(false, sinkError)
+                : HandleSingleBindingFailure(binding, warnings, ex);
+        }
+
+        if (writer.TerminalSinkError is { } terminalError)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new AgentRuntimeResult(false, terminalError);
         }
 
         if (writer.Error is not null)
