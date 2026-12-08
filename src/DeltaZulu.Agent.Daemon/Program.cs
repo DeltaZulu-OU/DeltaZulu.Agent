@@ -432,24 +432,33 @@ internal sealed class ForwarderDaemonService(string configPath, ILogger<Forwarde
             IOutputWriter diagnosticSink = string.IsNullOrWhiteSpace(configuration.Diagnostics.File)
                 ? new ConsoleNdjsonSink(prettyPrint: configuration.Diagnostics.PrettyPrint)
                 : new NdjsonFileSink(configuration.Diagnostics.File, prettyPrint: configuration.Diagnostics.PrettyPrint);
-            _disposables.Add(diagnosticSink);
-            _disposables.Add(new ForwarderHealthReporter(
-                sink,
-                diagnosticSink,
-                new CollectorObservationMetadata { AgentId = configuration.Id, HostId = Environment.MachineName },
-                TimeSpan.FromSeconds(intervalSeconds), observations));
+            AddHealthReporter(sink, diagnosticSink, configuration.Id,
+                TimeSpan.FromSeconds(intervalSeconds), observations);
         }
 
         if (!string.IsNullOrWhiteSpace(configuration.Diagnostics.SqliteFile))
         {
             var sqliteIntervalSeconds = configuration.Diagnostics.SqliteIntervalSeconds ?? 3;
             var sqliteSink = new SqliteMetricsStateWriter(configuration.Diagnostics.SqliteFile);
-            _disposables.Add(sqliteSink);
-            _disposables.Add(new ForwarderHealthReporter(
-                sink,
-                sqliteSink,
-                new CollectorObservationMetadata { AgentId = configuration.Id, HostId = Environment.MachineName },
-                TimeSpan.FromSeconds(sqliteIntervalSeconds), observations));
+            AddHealthReporter(sink, sqliteSink, configuration.Id,
+                TimeSpan.FromSeconds(sqliteIntervalSeconds), observations);
+        }
+    }
+
+    private void AddHealthReporter(BufferedForwarderSink sink, IOutputWriter diagnosticSink, string agentId,
+        TimeSpan interval, AgentObservationAccumulator observations)
+    {
+        // The reporter owns its diagnostic sink after successful construction.
+        try
+        {
+            _disposables.Add(new ForwarderHealthReporter(sink, diagnosticSink,
+                new CollectorObservationMetadata { AgentId = agentId, HostId = Environment.MachineName },
+                interval, observations));
+        }
+        catch
+        {
+            diagnosticSink.Dispose();
+            throw;
         }
     }
 

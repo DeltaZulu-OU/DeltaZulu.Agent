@@ -11,7 +11,8 @@ public sealed class ForwarderHealthReporter : IDisposable
     private readonly CollectorObservationMetadata _metadata;
     private readonly AgentObservationAccumulator? _observations;
     private readonly Timer _timer;
-    private int _disposed;
+    private readonly Lock _gate = new();
+    private bool _disposed;
 
     public ForwarderHealthReporter(
         BufferedForwarderSink forwarder,
@@ -29,24 +30,36 @@ public sealed class ForwarderHealthReporter : IDisposable
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        lock (_gate)
         {
-            return;
+            if (_disposed)
+                return;
+
+            _disposed = true;
+            _timer.Dispose();
+            try
+            {
+                _diagnosticSink.OnCompleted();
+            }
+            finally
+            {
+                _diagnosticSink.Dispose();
+            }
         }
-        _timer.Dispose();
-        _diagnosticSink.OnCompleted();
-        _diagnosticSink.Dispose();
     }
 
     public void EmitHealthSnapshot()
     {
-        if (Volatile.Read(ref _disposed) != 0)
-        {
+        // Health snapshots are cumulative. Skip overlapping emissions rather
+        // than queueing timer callbacks behind a slow diagnostic sink.
+        if (!_gate.TryEnter())
             return;
-        }
 
         try
         {
+            if (_disposed)
+                return;
+
             var reads = _observations?.SnapshotSourceReads();
             var record = new ForwarderHealthObservation {
                 Metadata = _metadata with { ObservedAt = DateTimeOffset.UtcNow },
@@ -59,6 +72,10 @@ public sealed class ForwarderHealthReporter : IDisposable
         catch
         {
             // Health reporting must never crash the pipeline.
+        }
+        finally
+        {
+            _gate.Exit();
         }
     }
 }

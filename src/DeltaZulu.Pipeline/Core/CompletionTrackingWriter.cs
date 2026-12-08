@@ -9,6 +9,7 @@ public sealed class CompletionTrackingWriter : IOutputWriter
     private readonly bool _completeInner;
     private readonly IOutputWriter _inner;
     private readonly Lock _lock = new();
+    private bool _closed;
 
     public CompletionTrackingWriter(IOutputWriter inner, ManualResetEventSlim completed, bool completeInner = true)
     {
@@ -39,61 +40,75 @@ public sealed class CompletionTrackingWriter : IOutputWriter
     public string Name => _inner.Name;
 
     public void Dispose()
-    { }
-
-    public void OnCompleted()
     {
-        try
+        // Subscription disposal alone does not join an already-entered
+        // observer callback. Retain the sink and completion signal until it exits.
+        lock (_lock)
         {
-            if (_completeInner)
-            {
-                _inner.OnCompleted();
-            }
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
-        {
-            lock (_lock)
-            {
-                TerminalSinkError ??= ex;
-            }
-            throw;
-        }
-        finally
-        {
-            _completed.Set();
+            _closed = true;
         }
     }
 
-    public void OnError(Exception error)
+    public void OnCompleted() => Complete(null);
+
+    public void OnError(Exception error) => Complete(error);
+
+    private void Complete(Exception? error)
     {
         lock (_lock)
         {
-            Error ??= error;
-        }
+            if (_closed)
+                return;
 
-        try
-        {
-            if (_completeInner)
+            _closed = true;
+            Error ??= error;
+            try
             {
-                _inner.OnError(error);
+                if (_completeInner)
+                {
+                    if (error is null)
+                        _inner.OnCompleted();
+                    else
+                        _inner.OnError(error);
+                }
             }
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
-        {
-            lock (_lock)
+            catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
             {
                 TerminalSinkError ??= ex;
+                throw;
             }
-            throw;
-        }
-        finally
-        {
-            _completed.Set();
+            finally
+            {
+                _completed.Set();
+            }
         }
     }
 
-    public void OnNext(ResourceOutputRecord value) => _inner.OnNext(value);
+    public void OnNext(ResourceOutputRecord value) => Write(value, null);
 
-    public void Write(ResourceOutputRecord value, Action<ResourceOutputRecord, OutputWriteOutcome>? report) =>
-        _inner.Write(value, report);
+    public void Write(ResourceOutputRecord value, Action<ResourceOutputRecord, OutputWriteOutcome>? report)
+    {
+        lock (_lock)
+        {
+            if (_closed)
+            {
+                report?.Invoke(value, OutputWriteOutcome.Rejected);
+                return;
+            }
+
+            try
+            {
+                _inner.Write(value, report);
+            }
+            catch (Exception ex) when (_completeInner && ex is not OutOfMemoryException and not StackOverflowException)
+            {
+                // A failed direct output write is terminal even when the
+                // source never sends a subsequent completion/error callback.
+                TerminalSinkError ??= ex;
+                _closed = true;
+                _completed.Set();
+                throw;
+            }
+        }
+    }
 }

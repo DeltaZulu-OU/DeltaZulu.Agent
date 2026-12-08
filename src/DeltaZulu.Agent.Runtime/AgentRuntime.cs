@@ -75,9 +75,9 @@ public sealed class AgentRuntime
                 : HandleSingleBindingFailure(binding, warnings, ex);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         if (writer.TerminalSinkError is { } terminalError)
         {
-            cancellationToken.ThrowIfCancellationRequested();
             return new AgentRuntimeResult(false, terminalError);
         }
 
