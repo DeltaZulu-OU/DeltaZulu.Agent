@@ -23,6 +23,7 @@ public sealed class ChannelOutputMultiplexer : IOutputWriter
     private readonly IOutputWriter _inner;
     private readonly Lock _lock = new();
     private readonly Task _reader;
+    private readonly TaskCompletionSource<Exception> _failure = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _terminal;
 
     public ChannelOutputMultiplexer(IOutputWriter inner)
@@ -42,6 +43,8 @@ public sealed class ChannelOutputMultiplexer : IOutputWriter
     }
 
     public string Name => _inner.Name;
+
+    internal Task<Exception> Failure => _failure.Task;
 
     public void Complete()
     {
@@ -72,6 +75,7 @@ public sealed class ChannelOutputMultiplexer : IOutputWriter
 
             _terminal = true;
             Error = error;
+            _failure.TrySetResult(error);
             // Publish terminal state and close admission together before the reader
             // can abandon pending records after a sink failure.
             _channel.Writer.TryComplete(error);
@@ -100,6 +104,7 @@ public sealed class ChannelOutputMultiplexer : IOutputWriter
         lock (_lock)
         {
             Error ??= exception;
+            _failure.TrySetResult(Error);
         }
     }
 

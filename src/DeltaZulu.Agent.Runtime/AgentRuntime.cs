@@ -119,27 +119,65 @@ public sealed class AgentRuntime
 
     private AgentRuntimeResult RunMultiple(List<string> warnings, CancellationToken cancellationToken)
     {
-        using var mux = new ChannelOutputMultiplexer(_sink);
-        var tasks = _bindings
-            .Select(binding => Task.Run(() => RunBindingSafely(binding, warnings, mux, cancellationToken), cancellationToken))
-            .ToArray();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var mux = new ChannelOutputMultiplexer(_sink);
+        var fatal = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tasks = _bindings.Select(binding => Task.Run(() => {
+            try
+            {
+                stop.Token.ThrowIfCancellationRequested();
+                RunBindingSafely(binding, warnings, mux, stop.Token);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                // A caller or sibling failure requested termination.
+            }
+            catch (Exception ex)
+            {
+                fatal.TrySetResult(ex);
+            }
+        })).ToArray();
+        var all = Task.WhenAll(tasks);
 
         try
         {
-            Task.WaitAll(tasks, cancellationToken);
+            // An idle source need not emit again for a fatal binding or
+            // shared output error to terminate the other bindings.
+            Task.WhenAny(all, fatal.Task, mux.Failure).WaitAsync(cancellationToken).GetAwaiter().GetResult();
         }
-        catch (AggregateException ex)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return new AgentRuntimeResult(false, ex.InnerExceptions.Count == 1
-                ? ex.InnerExceptions[0]
-                : ex.Flatten());
+            // Finish joining the bindings before propagating caller cancellation.
+        }
+        finally
+        {
+            if (!all.IsCompleted)
+            {
+                // Request cancellation before closing admission; execute
+                // cancellation callbacks asynchronously so blocked channel
+                // writers can be released without a circular wait.
+                var cancelling = stop.CancelAsync();
+                mux.OnCompleted();
+                try
+                {
+                    cancelling.GetAwaiter().GetResult();
+                }
+                catch (Exception ex)
+                {
+                    fatal.TrySetResult(ex);
+                }
+            }
+
+            // Do not cancel the join: subscriptions must finish disposal
+            // before the runtime relinquishes their resources.
+            all.GetAwaiter().GetResult();
+            mux.Complete();
         }
 
-        mux.Complete();
-
-        return mux.Error is not null
-            ? new AgentRuntimeResult(false, mux.Error)
-            : new AgentRuntimeResult(true);
+        cancellationToken.ThrowIfCancellationRequested();
+        // A shared output error takes precedence over induced admission errors.
+        var error = mux.Error ?? (fatal.Task.IsCompletedSuccessfully ? fatal.Task.Result : null);
+        return new AgentRuntimeResult(error is null, error);
     }
 
     private void RunBindingSafely(ProfileBinding binding, List<string> warnings, IOutputWriter sink, CancellationToken cancellationToken)
@@ -148,7 +186,7 @@ public sealed class AgentRuntime
         {
             RunBinding(binding, sink, cancellationToken);
         }
-        catch (Exception ex) when (!binding.Profile.Mandatory)
+        catch (Exception ex) when (!binding.Profile.Mandatory && !cancellationToken.IsCancellationRequested)
         {
             var message = $"profile '{binding.Profile.Id}' failed: {ex.Message} (skipped because mandatory is false)";
             _warn?.Invoke(message);

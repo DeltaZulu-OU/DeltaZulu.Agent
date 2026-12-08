@@ -435,6 +435,7 @@ public sealed class AgentRuntimeTests
         finally
         {
             gateRelease.Set();
+            Assert.IsTrue(input.Closed.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
         }
         try
         {

@@ -37,6 +37,7 @@
     <!-- Internals Visibility -->
     <ItemGroup>
         <InternalsVisibleTo Include="DeltaZulu.Agent.Tests" />
+        <InternalsVisibleTo Include="DeltaZulu.Agent.Runtime" />
     </ItemGroup>
 
 </Project>
