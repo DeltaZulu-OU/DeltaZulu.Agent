@@ -20,9 +20,14 @@ public sealed class BufferedForwarderSink : IOutputWriter
     private readonly ForwarderOutputWorker _worker;
     private readonly CancellationTokenSource _workerCts;
     private readonly Task _workerTask;
-    private int _disposed;
+    private readonly Lock _lifetimeGate = new();
+    private readonly Lock _admissionGate = new();
+    private int _activeWrites;
+    private TaskCompletionSource? _writesDrained;
+    private bool _stopping;
+    private bool _stopped;
+    private bool _disposed;
     private long _lastForwarderActivityTicks;
-    private int _stopped;
 
     public BufferedForwarderSink(
         DurableBufferOptions options,
@@ -63,15 +68,34 @@ public sealed class BufferedForwarderSink : IOutputWriter
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        lock (_lifetimeGate)
         {
-            return;
-        }
+            if (_disposed)
+                return;
 
-        Stop();
-        _host.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        _workerCts.Dispose();
-        DisposeTransport();
+            try
+            {
+                StopCore();
+            }
+            finally
+            {
+                // A failed/timed-out stop must not destroy resources still
+                // owned by admitted writers or the transport worker.
+                if (_stopped)
+                {
+                    _disposed = true;
+                    try
+                    {
+                        _host.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                    }
+                    finally
+                    {
+                        _workerCts.Dispose();
+                        DisposeTransport();
+                    }
+                }
+            }
+        }
     }
 
     public ResourceOutputRecord GetHealthOutputRecord(CollectorObservationMetadata metadata) =>
@@ -86,7 +110,13 @@ public sealed class BufferedForwarderSink : IOutputWriter
         LastForwarderActivityUtc = ReadLastActivity()
     };
 
-    public void OnCompleted() => Stop();
+    public void OnCompleted()
+    {
+        lock (_lifetimeGate)
+        {
+            StopCore();
+        }
+    }
 
     public void OnError(Exception error)
     {
@@ -98,12 +128,50 @@ public sealed class BufferedForwarderSink : IOutputWriter
 
     public void Write(ResourceOutputRecord value, Action<ResourceOutputRecord, OutputWriteOutcome>? report)
     {
-        if (Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _stopped) != 0)
+        if (!TryEnterWrite())
         {
             report?.Invoke(value, OutputWriteOutcome.Rejected);
             return;
         }
 
+        try
+        {
+            WriteRecord(value, report);
+        }
+        finally
+        {
+            lock (_admissionGate)
+            {
+                if (--_activeWrites == 0)
+                    _writesDrained?.TrySetResult();
+            }
+        }
+    }
+
+    private bool TryEnterWrite()
+    {
+        lock (_admissionGate)
+        {
+            if (_stopping)
+                return false;
+            _activeWrites++;
+            return true;
+        }
+    }
+
+    private Task CloseWriteAdmission()
+    {
+        lock (_admissionGate)
+        {
+            _stopping = true;
+            return _activeWrites == 0
+                ? Task.CompletedTask
+                : (_writesDrained ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+        }
+    }
+
+    private void WriteRecord(ResourceOutputRecord value, Action<ResourceOutputRecord, OutputWriteOutcome>? report)
+    {
         ForwardLogRecord record;
         try
         {
@@ -159,32 +227,37 @@ public sealed class BufferedForwarderSink : IOutputWriter
     private void RecordActivity(DateTimeOffset timestamp) =>
         Interlocked.Exchange(ref _lastForwarderActivityTicks, timestamp.UtcTicks);
 
-    private void Stop()
+    // Called with the lifetime gate held. Admission closes before the buffer
+    // stops, but the gate is not held by writers blocked on buffer capacity.
+    private void StopCore()
     {
-        if (Interlocked.Exchange(ref _stopped, 1) != 0)
-        {
+        if (_stopped)
             return;
-        }
 
-        // StopAsync flushes the open chunk and completes the channel; the worker
-        // then drains the remaining sealed chunks before its read loop finishes.
-        _host.StopAsync(_cancellationToken).AsTask().GetAwaiter().GetResult();
+        var writesDrained = CloseWriteAdmission();
+        // Source cancellation must not cancel the final persistence of records
+        // already accepted into the open chunk. Corrected DurableBuffer stop
+        // also releases blocked writers and rejects late append attempts.
+        _host.StopAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
+        writesDrained.WaitAsync(WorkerDrainTimeout).GetAwaiter().GetResult();
 
         try
         {
-            _workerTask.WaitAsync(WorkerDrainTimeout, _cancellationToken).GetAwaiter().GetResult();
+            _workerTask.WaitAsync(WorkerDrainTimeout).GetAwaiter().GetResult();
         }
         catch (TimeoutException)
         {
             Console.Error.WriteLine("forwarder worker did not drain within timeout");
             Console.Error.Flush();
-        }
-        catch (OperationCanceledException)
-        {
+            _workerCts.Cancel();
+            // Cancel remote work, then establish termination before allowing
+            // disposal. Unacknowledged sealed chunks remain for recovery.
+            _workerTask.WaitAsync(WorkerDrainTimeout).GetAwaiter().GetResult();
         }
         finally
         {
             _workerCts.Cancel();
+            _stopped = _workerTask.IsCompleted;
         }
     }
 }

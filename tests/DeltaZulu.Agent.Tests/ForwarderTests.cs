@@ -163,6 +163,52 @@ public sealed class ForwarderTests
     }
 
     [TestMethod]
+    public async Task BufferedForwarderSink_StopRejectsBlockedWriteWithoutDisposingActiveTransport()
+    {
+        using var directory = new TemporaryDirectory();
+        var transport = new GatedTransport();
+        var options = new DurableBuffer.Configuration.DurableBufferOptions {
+            StoragePath = directory.Path,
+            MaxDiskBytes = 1,
+            MaxChunkRecords = 1,
+            MaxChunkBytes = 4096,
+            MaxChunkAge = TimeSpan.FromMinutes(5),
+            FullPolicy = DurableBuffer.Configuration.BufferFullPolicy.Block
+        };
+        using var sink = new BufferedForwarderSink(options, transport);
+        var token = TestContext.CancellationToken;
+        sink.OnNext(CreateTestOutputRecord());
+        await transport.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+        var outcomes = new List<OutputWriteOutcome>();
+        var write = Task.Factory.StartNew(
+            () => sink.Write(CreateTestOutputRecord(), (_, outcome) => outcomes.Add(outcome)),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Task? stop = null;
+        try
+        {
+            Assert.IsTrue(SpinWait.SpinUntil(
+                () => sink.GetHealthSnapshot().Buffer.State == BufferState.Full,
+                TimeSpan.FromSeconds(10)));
+            Assert.IsFalse(write.IsCompleted);
+            stop = Task.Factory.StartNew(sink.OnCompleted, CancellationToken.None,
+                TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            await write.WaitAsync(TimeSpan.FromSeconds(10), token);
+            Assert.HasCount(1, outcomes);
+            Assert.AreEqual(OutputWriteOutcome.Rejected, outcomes[0]);
+            Assert.AreEqual(1L, sink.GetHealthSnapshot().Buffer.RecordsAcceptedTotal);
+            Assert.AreEqual(1L, sink.GetHealthSnapshot().Buffer.RecordsRejectedTotal);
+            Assert.IsFalse(transport.Disposed);
+        }
+        finally
+        {
+            transport.Release.TrySetResult();
+            if (stop is not null)
+                await stop.WaitAsync(TimeSpan.FromSeconds(15), token);
+            await write.WaitAsync(TimeSpan.FromSeconds(15), token);
+        }
+    }
+
+    [TestMethod]
     public void BufferedForwarderSink_PermanentFailure_DeadLettersChunk()
     {
         using var directory = new TemporaryDirectory();
