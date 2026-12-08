@@ -86,8 +86,10 @@ public sealed class ApplicationTests
         var inner = new ThrowingSink(throwOnCompleted: true);
         using var writer = new CompletionTrackingWriter(inner, completed);
 
-        Assert.ThrowsExactly<InvalidOperationException>(writer.OnCompleted);
+        var failure = Assert.ThrowsExactly<InvalidOperationException>(writer.OnCompleted);
         Assert.IsTrue(completed.IsSet);
+        Assert.AreSame(failure, writer.TerminalSinkError);
+        Assert.IsNull(writer.Error);
     }
 
     [TestMethod]
@@ -98,10 +100,11 @@ public sealed class ApplicationTests
         using var writer = new CompletionTrackingWriter(inner, completed);
         var exception = new InvalidOperationException("test error");
 
-        Assert.ThrowsExactly<InvalidOperationException>(() => writer.OnError(exception));
+        var failure = Assert.ThrowsExactly<InvalidOperationException>(() => writer.OnError(exception));
 
         Assert.IsTrue(completed.IsSet);
         Assert.AreSame(exception, writer.Error);
+        Assert.AreSame(failure, writer.TerminalSinkError);
     }
 
     [TestMethod]

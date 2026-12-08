@@ -56,6 +56,7 @@ public sealed class CompletionTrackingWriter : IOutputWriter
             {
                 TerminalSinkError ??= ex;
             }
+            throw;
         }
         finally
         {
@@ -83,6 +84,7 @@ public sealed class CompletionTrackingWriter : IOutputWriter
             {
                 TerminalSinkError ??= ex;
             }
+            throw;
         }
         finally
         {
