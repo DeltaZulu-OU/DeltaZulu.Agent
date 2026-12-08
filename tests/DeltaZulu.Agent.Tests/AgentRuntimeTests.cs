@@ -50,6 +50,38 @@ public sealed class AgentRuntimeTests
     }
 
     [TestMethod]
+    public void MultipleBindings_ObservationCountsRetainActualProfileScope()
+    {
+        var observations = new AgentObservationAccumulator();
+        var executor = new PassthroughExecutor();
+        var runtime = new AgentRuntime([
+            new ProfileBinding(new TestInput([CreateEvent("a")]), CreateProfile("p1"), executor),
+            new ProfileBinding(new TestInput([CreateEvent("b"), CreateEvent("c")]), CreateProfile("p2"), executor)
+        ], new RecordingSink(), observations);
+
+        Assert.IsTrue(runtime.Run(TestContext.CancellationToken).Success);
+        var counts = observations.SnapshotPipelineCounts(new CollectorObservationMetadata {
+            AgentId = "test-agent", HostId = "test-host", ProfileId = "not-a-binding",
+            FilterId = "not-a-filter", WindowStart = DateTimeOffset.UnixEpoch,
+            WindowEnd = DateTimeOffset.UnixEpoch.AddMinutes(1)
+        });
+        Assert.HasCount(2, counts);
+        foreach (var (profile, expected) in new[] { ("p1", 1L), ("p2", 2L) })
+        {
+            var count = counts.Single(c => c.Metadata.ProfileId == profile);
+            Assert.AreEqual(expected, count.ReadCount);
+            Assert.AreEqual(expected, count.KeptAfterFilterCount);
+            Assert.AreEqual(expected, count.ForwardAttemptedCount);
+            Assert.AreEqual(expected, count.ForwardedCount);
+            Assert.AreEqual(0L, count.PendingForwardCount);
+            Assert.IsNull(count.Metadata.FilterId);
+            Assert.IsNull(count.Metadata.WindowStart);
+            Assert.IsNull(count.Metadata.WindowEnd);
+        }
+        Assert.AreEqual(3L, observations.SnapshotSourceReads().ReadCount);
+    }
+
+    [TestMethod]
     public void NonMandatoryProfile_ErrorDoesNotFailRuntime()
     {
         var goodInput = new TestInput([CreateEvent("ok")]);
@@ -210,7 +242,8 @@ public sealed class AgentRuntimeTests
         var initialProfile = CreateProfile("initial");
         var reloads = new ProfileReloadSource(initialProfile);
         var binding = new ProfileBinding(input, initialProfile, executor, reloads);
-        var runtime = new AgentRuntime([binding], sink);
+        var observations = new AgentObservationAccumulator();
+        var runtime = new AgentRuntime([binding], sink, observations);
 
         var runTask = Task.Run(() => runtime.Run(TestContext.CancellationToken));
         Assert.IsTrue(input.Opened.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
@@ -229,6 +262,12 @@ public sealed class AgentRuntimeTests
         Assert.AreEqual("initial", sink.Records[1].Metadata["profileId"]);
         Assert.AreEqual("replacement", sink.Records[2].Metadata["profileId"]);
         Assert.AreEqual(2, executor.ExecuteCount);
+        var counts = observations.SnapshotPipelineCounts(new CollectorObservationMetadata());
+        Assert.HasCount(2, counts);
+        Assert.AreEqual(2L, counts.Single(c => c.Metadata.ProfileId == "initial").ReadCount);
+        Assert.AreEqual(2L, counts.Single(c => c.Metadata.ProfileId == "initial").ForwardedCount);
+        Assert.AreEqual(1L, counts.Single(c => c.Metadata.ProfileId == "replacement").ReadCount);
+        Assert.AreEqual(1L, counts.Single(c => c.Metadata.ProfileId == "replacement").ForwardedCount);
     }
 
     [TestMethod]

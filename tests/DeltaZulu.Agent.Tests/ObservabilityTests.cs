@@ -103,6 +103,23 @@ public sealed class ObservabilityTests
     }
 
     [TestMethod]
+    public void AgentObservationAccumulator_DoesNotInventProfileFilterOrWindowScope()
+    {
+        var observations = new AgentObservationAccumulator();
+        observations.RecordRead(CreateWindowsEvent(4688, "provider"));
+        var result = observations.SnapshotPipelineCounts(new CollectorObservationMetadata {
+            AgentId = "agent", HostId = "host", ProfileId = "unmeasured-profile",
+            FilterId = "unmeasured-filter", WindowStart = DateTimeOffset.UnixEpoch,
+            WindowEnd = DateTimeOffset.UnixEpoch.AddMinutes(1)
+        }).Single();
+        Assert.AreEqual(1L, result.ReadCount);
+        Assert.IsNull(result.Metadata.ProfileId);
+        Assert.IsNull(result.Metadata.FilterId);
+        Assert.IsNull(result.Metadata.WindowStart);
+        Assert.IsNull(result.Metadata.WindowEnd);
+    }
+
+    [TestMethod]
     public void AgentObservationAccumulator_AggregatesOverflowKeys()
     {
         var observations = new AgentObservationAccumulator();
