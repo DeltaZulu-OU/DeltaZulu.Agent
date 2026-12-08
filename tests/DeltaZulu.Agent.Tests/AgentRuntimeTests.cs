@@ -578,6 +578,7 @@ public sealed class AgentRuntimeTests
         ], sink);
         var run = Task.Run(() => runtime.Run(cancellation.Token));
         Task? producer = null;
+        OperationCanceledException? observedCancellation = null;
         try
         {
             Assert.IsTrue(input.Opened.Wait(TimeSpan.FromSeconds(5), cancellation.Token));
@@ -597,10 +598,14 @@ public sealed class AgentRuntimeTests
                 await producer.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
             cancellation.Cancel();
             try { await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken); }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            catch (OperationCanceledException ex) when (cancellation.IsCancellationRequested)
+            {
+                observedCancellation = ex;
+            }
         }
         Assert.IsTrue(input.Closed.IsSet);
-        Assert.IsTrue(run.IsCanceled, "Caller cancellation must propagate.");
+        Assert.IsNotNull(observedCancellation, "Caller cancellation must propagate.");
+        Assert.AreEqual(cancellation.Token, observedCancellation.CancellationToken);
     }
 
     private sealed class TrackedInput(IObservable<SourceEvent> source, Action? beforeClose = null) : ISourceInput, IDisposable
