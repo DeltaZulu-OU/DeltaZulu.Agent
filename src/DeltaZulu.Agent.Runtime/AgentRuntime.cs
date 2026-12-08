@@ -8,6 +8,8 @@ namespace DeltaZulu.Agent.Runtime;
 
 public sealed class AgentRuntime
 {
+    internal TimeSpan OutputDrainTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
     private readonly IReadOnlyList<ProfileBinding> _bindings;
     private readonly IOutputWriter _sink;
     private readonly AgentObservationAccumulator? _observations;
@@ -120,7 +122,7 @@ public sealed class AgentRuntime
     private AgentRuntimeResult RunMultiple(List<string> warnings, CancellationToken cancellationToken)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var mux = new ChannelOutputMultiplexer(_sink);
+        var mux = new ChannelOutputMultiplexer(_sink) { DrainTimeout = OutputDrainTimeout };
         var fatal = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
         var tasks = _bindings.Select(binding => Task.Run(() => {
             try

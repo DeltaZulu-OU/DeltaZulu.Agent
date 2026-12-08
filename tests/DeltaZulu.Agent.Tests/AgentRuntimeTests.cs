@@ -1,7 +1,9 @@
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using DeltaZulu.Agent.Runtime;
+using DeltaZulu.Pipeline.Core;
 using DeltaZulu.Pipeline.Core.Abstractions;
+using DeltaZulu.Pipeline.Core.Observability;
 using DeltaZulu.Pipeline.Core.Events;
 using DeltaZulu.Pipeline.Core.Profiles;
 
@@ -448,6 +450,60 @@ public sealed class AgentRuntimeTests
         }
     }
 
+    [TestMethod]
+    public async Task MultipleBindings_DrainTimeoutRetainsSinkOwnershipUntilReaderTerminates()
+    {
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        using var writeCompleted = new ManualResetEventSlim(false);
+        using var terminal = new ManualResetEventSlim(false);
+        var observations = new AgentObservationAccumulator();
+        var sink = new RecordingSink {
+            BeforeWrite = () => {
+                entered.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(15)))
+                    throw new TimeoutException("Test output gate was not released.");
+                writeCompleted.Set();
+            },
+            OnTerminal = terminal.Set
+        };
+        var runtime = new AgentRuntime([
+            new ProfileBinding(new TestInput([CreateEvent("first")]), CreateProfile("first"), new PassthroughExecutor()),
+            new ProfileBinding(new TestInput([CreateEvent("second")]), CreateProfile("second"), new PassthroughExecutor())
+        ], sink, observations) { OutputDrainTimeout = TimeSpan.FromMilliseconds(250) };
+        var run = Task.Run(() => runtime.Run(TestContext.CancellationToken));
+        var metadata = new CollectorObservationMetadata { AgentId = "test-agent", HostId = "test-host" };
+        try
+        {
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+            Assert.IsTrue(SpinWait.SpinUntil(() =>
+                observations.SnapshotPipelineCounts(metadata).Sum(c => c.ForwardAttemptedCount) == 2,
+                TimeSpan.FromSeconds(5)));
+            Assert.AreNotSame(run, await Task.WhenAny(run, Task.Delay(1500, TestContext.CancellationToken)),
+                "Runtime returned to the sink owner while the output reader was still active.");
+            var pending = observations.SnapshotPipelineCounts(metadata);
+            Assert.AreEqual(2L, pending.Sum(c => c.PendingForwardCount));
+            Assert.AreEqual(0L, pending.Sum(c => c.ForwardedCount));
+            Assert.AreEqual(0L, pending.Sum(c => c.ForwardFailedCount));
+            Assert.AreEqual(0L, pending.Sum(c => c.ForwardUnresolvedCount));
+            Assert.IsFalse(terminal.IsSet);
+        }
+        finally
+        {
+            release.Set();
+            Assert.IsTrue(writeCompleted.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+            Assert.IsTrue(terminal.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+        }
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+        Assert.IsFalse(result.Success);
+        Assert.IsInstanceOfType<TimeoutException>(result.Error);
+        Assert.HasCount(2, sink.Records);
+        var completed = observations.SnapshotPipelineCounts(metadata);
+        Assert.AreEqual(2L, completed.Sum(c => c.ForwardedCount));
+        Assert.AreEqual(0L, completed.Sum(c => c.PendingForwardCount));
+    }
+
     private sealed class TrackedInput(IObservable<SourceEvent> source, Action? beforeClose = null) : ISourceInput, IDisposable
     {
         public string Name => "tracked";
@@ -596,6 +652,8 @@ public sealed class AgentRuntimeTests
         public string Name => "recording";
         public Exception? CompletionFailure { get; init; }
         public Exception? WriteFailure { get; init; }
+        public Action? BeforeWrite { get; init; }
+        public Action? OnTerminal { get; init; }
 
         public IReadOnlyList<ResourceOutputRecord> Records {
             get {
@@ -608,6 +666,7 @@ public sealed class AgentRuntimeTests
 
         public void OnNext(ResourceOutputRecord value)
         {
+            BeforeWrite?.Invoke();
             if (WriteFailure is not null)
                 throw WriteFailure;
             lock (_lock)
@@ -616,11 +675,11 @@ public sealed class AgentRuntimeTests
             }
         }
 
-        public void OnError(Exception error)
-        { }
+        public void OnError(Exception error) => OnTerminal?.Invoke();
 
         public void OnCompleted()
         {
+            OnTerminal?.Invoke();
             if (CompletionFailure is not null)
                 throw CompletionFailure;
         }
