@@ -7,12 +7,51 @@ namespace DeltaZulu.Pipeline.Core;
 public sealed class AgentObservationAccumulator
 {
     private const int MaxDistinctKeys = 10_000;
-    private static readonly (string? ProfileId, LogTelemetryKey LogKey) OverflowKey =
-        (null, new("__overflow__", "__overflow__", null, null));
+    private readonly record struct CountKey(string? ProfileId, LogTelemetryKey LogKey, DateTimeOffset? WindowStart);
+    private static readonly CountKey OverflowKey = new(null, new("__overflow__", "__overflow__", null, null), null);
 
-    private readonly Dictionary<(string? ProfileId, LogTelemetryKey LogKey), MutableCounts> _counts = [];
+    private readonly Dictionary<CountKey, MutableCounts> _counts = [];
     private readonly Lock _gate = new();
+    private readonly TimeSpan? _windowDuration;
+    private readonly TimeProvider _clock = TimeProvider.System;
+    private long _readCount;
     private DateTimeOffset? _lastEventUtc;
+
+    public AgentObservationAccumulator() { }
+
+    // Windowed accounting is opt-in for qualification until the reporting
+    // and retirement contract is established. Production remains cumulative.
+    internal AgentObservationAccumulator(TimeSpan windowDuration, TimeProvider clock)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(windowDuration, TimeSpan.Zero);
+        ArgumentNullException.ThrowIfNull(clock);
+        _windowDuration = windowDuration;
+        _clock = clock;
+    }
+
+    private DateTimeOffset? CurrentWindowStart()
+    {
+        if (_windowDuration is not { } duration)
+            return null;
+
+        var ticks = _clock.GetUtcNow().UtcTicks;
+        var remainder = (ticks - DateTimeOffset.UnixEpoch.UtcTicks) % duration.Ticks;
+        if (remainder < 0)
+            remainder += duration.Ticks;
+        var start = ticks - remainder;
+        // Do not invent a representable interval at the extremes of the clock.
+        return start >= 0 && start <= DateTimeOffset.MaxValue.UtcTicks - duration.Ticks
+            ? new DateTimeOffset(start, TimeSpan.Zero) : null;
+    }
+
+    internal ResourceOutputRecord ObserveOutputAttempt(ResourceOutputRecord record)
+    {
+        var window = CurrentWindowStart();
+        var attempt = record.ObservationWindowStart == window
+            ? record : record with { ObservationWindowStart = window };
+        RecordOutputAttempt(attempt);
+        return attempt;
+    }
 
     public void RecordOutputAttempt(ResourceOutputRecord record) =>
         Increment(OutputKey(record), counts => counts.ForwardAttemptedCount++);
@@ -29,13 +68,15 @@ public sealed class AgentObservationAccumulator
             _ => throw new ArgumentOutOfRangeException(nameof(outcome))
         });
 
-    private static (string? ProfileId, LogTelemetryKey LogKey) OutputKey(ResourceOutputRecord record) =>
-        (record.ObservationProfileId, record.ObservationKey ?? LogTelemetryKey.FromOutputRecord(record));
+    private CountKey OutputKey(ResourceOutputRecord record) =>
+        new(record.ObservationProfileId, record.ObservationKey ?? LogTelemetryKey.FromOutputRecord(record),
+            _windowDuration is null ? null : record.ObservationWindowStart);
 
     public void RecordFiltered(SourceEvent source) => RecordFiltered(source, null);
 
     internal void RecordFiltered(SourceEvent source, string? profileId) =>
-        Increment((profileId, LogTelemetryKey.FromSourceEvent(source)), counts => counts.DiscardedCount++);
+        Increment(new CountKey(profileId, LogTelemetryKey.FromSourceEvent(source),
+            _windowDuration is null ? null : source.ObservationWindowStart), counts => counts.DiscardedCount++);
 
     public void RecordKeptAfterFilter(ResourceOutputRecord record) => Increment(OutputKey(record), counts => {
         if (record.SchemaConflicts is { Count: > 0 })
@@ -46,12 +87,19 @@ public sealed class AgentObservationAccumulator
             counts.KeptAfterFilterCount++;
     });
 
-    public void RecordRead(SourceEvent source) => RecordRead(source, null);
+    public void RecordRead(SourceEvent source) => ObserveRead(source, null);
 
-    internal void RecordRead(SourceEvent source, string? profileId) => Increment((profileId, LogTelemetryKey.FromSourceEvent(source)), counts => {
-        counts.ReadCount++;
-        _lastEventUtc = source.Metadata.OriginalTimestamp?.ToUniversalTime();
-    });
+    internal SourceEvent ObserveRead(SourceEvent source, string? profileId = null)
+    {
+        var window = CurrentWindowStart();
+        Increment(new CountKey(profileId, LogTelemetryKey.FromSourceEvent(source), window), counts => {
+            counts.ReadCount++;
+            _readCount++;
+            _lastEventUtc = source.Metadata.OriginalTimestamp?.ToUniversalTime();
+        });
+        return source.ObservationWindowStart == window
+            ? source : source with { ObservationWindowStart = window };
+    }
 
     /// <summary>
     /// Cumulative read occurrences across this accumulator, including overflow keys.
@@ -62,7 +110,7 @@ public sealed class AgentObservationAccumulator
     {
         lock (_gate)
         {
-            return (_counts.Values.Sum(counts => counts.ReadCount), _lastEventUtc);
+            return (_readCount, _lastEventUtc);
         }
     }
 
@@ -72,7 +120,8 @@ public sealed class AgentObservationAccumulator
         lock (_gate)
         {
             return _counts
-                .OrderBy(pair => pair.Key.ProfileId, StringComparer.Ordinal)
+                .OrderBy(pair => pair.Key.WindowStart)
+                .ThenBy(pair => pair.Key.ProfileId, StringComparer.Ordinal)
                 .ThenBy(pair => pair.Key.LogKey.SourceType, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(pair => pair.Key.LogKey.Channel, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(pair => pair.Key.LogKey.Provider, StringComparer.OrdinalIgnoreCase)
@@ -80,14 +129,14 @@ public sealed class AgentObservationAccumulator
                 .Select(pair => pair.Value.ToObservation(pair.Key.LogKey, metadata with {
                     ProfileId = pair.Key.ProfileId,
                     FilterId = null,
-                    WindowStart = null,
-                    WindowEnd = null
+                    WindowStart = pair.Key.WindowStart,
+                    WindowEnd = pair.Key.WindowStart?.Add(_windowDuration!.Value)
                 }))
                 .ToArray();
         }
     }
 
-    private void Increment((string? ProfileId, LogTelemetryKey LogKey) key, Action<MutableCounts> increment)
+    private void Increment(CountKey key, Action<MutableCounts> increment)
     {
         lock (_gate)
         {

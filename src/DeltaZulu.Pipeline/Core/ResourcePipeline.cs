@@ -35,7 +35,7 @@ public sealed class ResourcePipeline
         var source = _input.Open(cancellationToken);
         if (ObserveSourceReads && _observations is not null)
         {
-            source = source.Do(_observations.RecordRead);
+            source = source.Select(item => _observations.ObserveRead(item));
         }
 
         // Logstash-style stage order:
@@ -82,8 +82,7 @@ public sealed class ResourcePipeline
 
         public void OnNext(ResourceOutputRecord value)
         {
-            _observations.RecordOutputAttempt(value);
-            _inner.Write(value, _report);
+            _inner.Write(_observations.ObserveOutputAttempt(value), _report);
         }
     }
 }

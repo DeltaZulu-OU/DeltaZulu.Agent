@@ -44,6 +44,9 @@ public sealed record ResourceOutputRecord
     [JsonIgnore]
     internal string? ObservationProfileId { get; init; }
 
+    [JsonIgnore]
+    internal DateTimeOffset? ObservationWindowStart { get; init; }
+
     public const string QueryResultShapeMetadataKey = "queryResultShape";
     public const string QueryDerivedFieldsMetadataKey = "queryDerivedFields";
     public const string SourceShapedQueryResult = "source-shaped";
@@ -87,6 +90,7 @@ public sealed record ResourceOutputRecord
         return new ResourceOutputRecord {
             Metadata = metadata,
             ObservationKey = DeltaZulu.Pipeline.Core.Observability.LogTelemetryKey.FromSourceEvent(source),
+            ObservationWindowStart = source.ObservationWindowStart,
             Event = new Dictionary<string, object?>(source.Fields, StringComparer.Ordinal),
             AcquisitionId = source.ForwardContext is null ? source.Metadata.EventUid : source.ForwardContext.AcquisitionId,
             QueryResultId = source.ForwardContext?.QueryResultId,
@@ -188,6 +192,7 @@ public sealed record ResourceOutputRecord
         return new ResourceOutputRecord {
             Metadata = metadata,
             Event = eventFields,
+            ObservationWindowStart = sourceEvent?.ObservationWindowStart,
             Enrichment = enrichment
         };
     }

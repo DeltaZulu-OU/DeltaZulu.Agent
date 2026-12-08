@@ -141,6 +141,143 @@ public sealed class ObservabilityTests
     }
 
     [TestMethod]
+    public void WindowedAccounting_ReadClassificationAndAttemptUseMeasuredBoundaries()
+    {
+        var start = DateTimeOffset.UnixEpoch.AddDays(20_000);
+        var duration = TimeSpan.FromMinutes(1);
+        var clock = new ObservationClock(start + duration - TimeSpan.FromTicks(1));
+        var observations = new AgentObservationAccumulator(duration, clock);
+        var original = CreateWindowsEvent(4688, "provider") with {
+            Metadata = CreateWindowsEvent(4688, "provider").Metadata with {
+                OriginalTimestamp = start.AddYears(-1)
+            }
+        };
+        using var sink = new TestSink();
+        var index = 0;
+        var pipeline = new ResourcePipeline(new TestInput([original, original]),
+            source => source.Where(item => {
+                if (index++ == 0)
+                {
+                    clock.Now = start + duration;
+                    return true;
+                }
+                clock.Now = start + duration + duration;
+                observations.RecordFiltered(item);
+                return false;
+            }).Select(item => ResourceOutputRecord.FromSource(item)), sink, observations);
+        using var subscription = pipeline.Start(TestContext.CancellationToken);
+
+        var counts = observations.SnapshotPipelineCounts(new CollectorObservationMetadata {
+            WindowStart = start.AddYears(-2), WindowEnd = start.AddYears(-1)
+        });
+        Assert.HasCount(2, counts);
+        var first = counts.Single(c => c.Metadata.WindowStart == start);
+        var second = counts.Single(c => c.Metadata.WindowStart == start + duration);
+        Assert.AreEqual(start + duration, first.Metadata.WindowEnd);
+        Assert.AreEqual(start + duration + duration, second.Metadata.WindowEnd);
+        Assert.AreEqual(1L, first.ReadCount);
+        Assert.AreEqual(1L, first.KeptAfterFilterCount);
+        Assert.AreEqual(0L, first.ForwardAttemptedCount);
+        Assert.AreEqual(1L, second.ReadCount);
+        Assert.AreEqual(1L, second.DiscardedCount);
+        Assert.AreEqual(1L, second.ForwardAttemptedCount);
+        Assert.AreEqual(1L, second.ForwardedCount);
+        Assert.AreEqual(0L, second.PendingForwardCount);
+        Assert.AreEqual(2L, observations.SnapshotSourceReads().ReadCount);
+        Assert.AreEqual(start.AddYears(-1), observations.SnapshotSourceReads().LastEventUtc);
+        Assert.HasCount(1, sink.Records);
+        Assert.IsFalse(System.Text.Json.JsonSerializer.Serialize(sink.Records[0])
+            .Contains("ObservationWindowStart", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [TestMethod]
+    public void WindowedAccounting_QueuedOutputResolvesOriginalAttemptInterval()
+    {
+        var start = DateTimeOffset.UnixEpoch.AddDays(20_000);
+        var duration = TimeSpan.FromMinutes(1);
+        var clock = new ObservationClock(start + duration - TimeSpan.FromTicks(1));
+        var observations = new AgentObservationAccumulator(duration, clock);
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        using var mux = new ChannelOutputMultiplexer(new GatedObservationSink(entered, release));
+        var pipeline = new ResourcePipeline(new TestInput([CreateWindowsEvent(4688, "provider")]),
+            source => source.Select(item => ResourceOutputRecord.FromSource(item)), mux, observations);
+        using var subscription = pipeline.Start(TestContext.CancellationToken);
+        var metadata = new CollectorObservationMetadata();
+        try
+        {
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+            clock.Now = start + duration;
+            var pending = observations.SnapshotPipelineCounts(metadata).Single();
+            Assert.AreEqual(start, pending.Metadata.WindowStart);
+            Assert.AreEqual(1L, pending.ForwardAttemptedCount);
+            Assert.AreEqual(1L, pending.PendingForwardCount);
+            Assert.AreEqual(0L, pending.ForwardedCount);
+        }
+        finally
+        {
+            release.Set();
+            mux.Complete();
+        }
+        Assert.IsNull(mux.Error);
+        var completed = observations.SnapshotPipelineCounts(metadata).Single();
+        Assert.AreEqual(start, completed.Metadata.WindowStart);
+        Assert.AreEqual(1L, completed.ForwardedCount);
+        Assert.AreEqual(0L, completed.PendingForwardCount);
+    }
+
+    [TestMethod]
+    public void WindowedAccounting_CardinalityOverflowDoesNotInventWindowIdentity()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var duration = TimeSpan.FromMinutes(1);
+        var clock = new ObservationClock(start);
+        var observations = new AgentObservationAccumulator(duration, clock);
+        var item = CreateWindowsEvent(4688, "provider");
+        for (var i = 0; i <= 10_000; i++)
+        {
+            clock.Now = start.AddMinutes(i);
+            var read = observations.ObserveRead(item, "profile");
+            var attempt = observations.ObserveOutputAttempt(ResourceOutputRecord.FromSource(read) with {
+                ObservationProfileId = "profile"
+            });
+            observations.RecordOutputOutcome(attempt, OutputWriteOutcome.Accepted);
+        }
+        var counts = observations.SnapshotPipelineCounts(new CollectorObservationMetadata());
+        Assert.HasCount(10_000, counts);
+        var overflow = counts.Single(c => c.LogKey.SourceType == "__overflow__");
+        Assert.IsNull(overflow.Metadata.ProfileId);
+        Assert.IsNull(overflow.Metadata.WindowStart);
+        Assert.IsNull(overflow.Metadata.WindowEnd);
+        Assert.AreEqual(2L, overflow.ReadCount);
+        Assert.AreEqual(2L, overflow.ForwardAttemptedCount);
+        Assert.AreEqual(2L, overflow.ForwardedCount);
+        Assert.AreEqual(10_001L, observations.SnapshotSourceReads().ReadCount);
+        Assert.IsTrue(counts.All(c => c.PendingForwardCount == 0));
+    }
+
+    private sealed class ObservationClock(DateTimeOffset initial) : TimeProvider
+    {
+        private long _ticks = initial.UtcTicks;
+        public DateTimeOffset Now { set => Interlocked.Exchange(ref _ticks, value.UtcTicks); }
+        public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref _ticks), TimeSpan.Zero);
+    }
+
+    private sealed class GatedObservationSink(ManualResetEventSlim entered, ManualResetEventSlim release) : IOutputWriter
+    {
+        public string Name => "gated";
+        public void OnNext(ResourceOutputRecord value)
+        {
+            entered.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(15)))
+                throw new TimeoutException("Test output gate was not released.");
+        }
+        public void OnCompleted() { }
+        public void OnError(Exception error) { }
+        public void Dispose() { }
+    }
+
+    [TestMethod]
     public void LocalCoverageStateObservation_EmitsOnlyLocalEvidenceFields()
     {
         var observation = new LocalCoverageStateObservation {

@@ -115,7 +115,7 @@ public sealed class AgentRuntime
         // Capture the active profile identity at subscription construction,
         // not at output completion or from potentially relayed metadata.
         var profileId = profile.Id;
-        return executor.Execute(source.Do(item => observations.RecordRead(item, profileId)),
+        return executor.Execute(source.Select(item => observations.ObserveRead(item, profileId)),
                 profile, cancellationToken, item => observations.RecordFiltered(item, profileId))
             .Select(record => record with { ObservationProfileId = profileId });
     }

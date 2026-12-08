@@ -10,6 +10,10 @@ public sealed record SourceEvent(
     /// The query boundary expands this contract into declarations for present fields.</summary>
     public string? NativeSchema { get; init; }
 
+    // Local read interval, never part of source evidence or a KQL row.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal DateTimeOffset? ObservationWindowStart { get; init; }
+
     /// <summary>Authoritative declarations supplied by the acquisition or extraction boundary, not inferred from CLR values.</summary>
     public IReadOnlyDictionary<string, string>? DeclaredFieldTypes { get; init; }
 
