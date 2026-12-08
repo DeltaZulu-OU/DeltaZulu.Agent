@@ -82,6 +82,7 @@ public sealed record ResourceOutputRecord
 
         return new ResourceOutputRecord {
             Metadata = metadata,
+            ObservationKey = DeltaZulu.Pipeline.Core.Observability.LogTelemetryKey.FromSourceEvent(source),
             Event = new Dictionary<string, object?>(source.Fields, StringComparer.Ordinal),
             AcquisitionId = source.ForwardContext is null ? source.Metadata.EventUid : source.ForwardContext.AcquisitionId,
             QueryResultId = source.ForwardContext?.QueryResultId,
