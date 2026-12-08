@@ -13,6 +13,9 @@ public sealed class ResourcePipeline
     private readonly AgentObservationAccumulator? _observations;
     private readonly IOutputWriter _sink;
 
+    // The runtime records reads inside the active profile execution, including reloads.
+    internal bool ObserveSourceReads { get; init; } = true;
+
     public ResourcePipeline(
         ISourceInput input,
         Func<IObservable<SourceEvent>, IObservable<ResourceOutputRecord>> executeProfiles,
@@ -30,7 +33,7 @@ public sealed class ResourcePipeline
     public IDisposable Start(CancellationToken cancellationToken = default)
     {
         var source = _input.Open(cancellationToken);
-        if (_observations is not null)
+        if (ObserveSourceReads && _observations is not null)
         {
             source = source.Do(_observations.RecordRead);
         }

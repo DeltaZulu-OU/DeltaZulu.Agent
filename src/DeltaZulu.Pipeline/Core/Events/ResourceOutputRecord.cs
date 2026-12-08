@@ -40,6 +40,10 @@ public sealed record ResourceOutputRecord
     [JsonIgnore]
     public DeltaZulu.Pipeline.Core.Observability.LogTelemetryKey? ObservationKey { get; init; }
 
+    // Local execution scope, not source or wire metadata.
+    [JsonIgnore]
+    internal string? ObservationProfileId { get; init; }
+
     public const string QueryResultShapeMetadataKey = "queryResultShape";
     public const string QueryDerivedFieldsMetadataKey = "queryDerivedFields";
     public const string SourceShapedQueryResult = "source-shaped";

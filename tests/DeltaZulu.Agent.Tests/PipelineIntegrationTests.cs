@@ -89,10 +89,13 @@ public sealed class PipelineIntegrationTests
         Assert.HasCount(3, sink.Records);
         var counts = observations.SnapshotPipelineCounts(new CollectorObservationMetadata {
             AgentId = "test-agent", HostId = "test-host"
-        }).Single();
-        Assert.AreEqual(3L, counts.ForwardAttemptedCount);
-        Assert.AreEqual(3L, counts.ForwardedCount);
-        Assert.AreEqual(0L, counts.PendingForwardCount);
+        });
+        Assert.HasCount(2, counts);
+        Assert.AreEqual(3L, counts.Sum(c => c.ForwardAttemptedCount));
+        Assert.AreEqual(3L, counts.Sum(c => c.ForwardedCount));
+        Assert.AreEqual(0L, counts.Sum(c => c.PendingForwardCount));
+        Assert.AreEqual(2L, counts.Single(c => c.Metadata.ProfileId == "profile-1").ForwardedCount);
+        Assert.AreEqual(1L, counts.Single(c => c.Metadata.ProfileId == "profile-2").ForwardedCount);
     }
 
     [TestMethod]

@@ -1,6 +1,7 @@
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
+using DeltaZulu.Pipeline.Core;
 using DeltaZulu.Pipeline.Core.Abstractions;
 using DeltaZulu.Pipeline.Core.Events;
 using DeltaZulu.Pipeline.Core.Profiles;
@@ -22,7 +23,7 @@ internal sealed class HotSwappableProfileExecutor : IDisposable
         _currentProfile = profiles.Current;
     }
 
-    public IObservable<ResourceOutputRecord> Execute(IObservable<SourceEvent> source, CancellationToken cancellationToken = default, Action<SourceEvent>? onFiltered = null)
+    public IObservable<ResourceOutputRecord> Execute(IObservable<SourceEvent> source, CancellationToken cancellationToken = default, AgentObservationAccumulator? observations = null)
     {
         ArgumentNullException.ThrowIfNull(source);
 
@@ -43,7 +44,7 @@ internal sealed class HotSwappableProfileExecutor : IDisposable
 
                     _executor.ValidateProfile(profile);
                     _currentProfile = profile;
-                    activeProfile.Disposable = _executor.Execute(events, profile, cancellationToken, onFiltered).Subscribe(observer);
+                    activeProfile.Disposable = AgentRuntime.ExecuteProfile(_executor, events, profile, cancellationToken, observations).Subscribe(observer);
                 }
             }
 

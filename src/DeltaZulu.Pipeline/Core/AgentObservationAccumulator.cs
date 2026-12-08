@@ -7,9 +7,10 @@ namespace DeltaZulu.Pipeline.Core;
 public sealed class AgentObservationAccumulator
 {
     private const int MaxDistinctKeys = 10_000;
-    private static readonly LogTelemetryKey OverflowKey = new("__overflow__", "__overflow__", null, null);
+    private static readonly (string? ProfileId, LogTelemetryKey LogKey) OverflowKey =
+        (null, new("__overflow__", "__overflow__", null, null));
 
-    private readonly Dictionary<LogTelemetryKey, MutableCounts> _counts = [];
+    private readonly Dictionary<(string? ProfileId, LogTelemetryKey LogKey), MutableCounts> _counts = [];
     private readonly Lock _gate = new();
     private DateTimeOffset? _lastEventUtc;
 
@@ -28,10 +29,13 @@ public sealed class AgentObservationAccumulator
             _ => throw new ArgumentOutOfRangeException(nameof(outcome))
         });
 
-    private static LogTelemetryKey OutputKey(ResourceOutputRecord record) =>
-        record.ObservationKey ?? LogTelemetryKey.FromOutputRecord(record);
+    private static (string? ProfileId, LogTelemetryKey LogKey) OutputKey(ResourceOutputRecord record) =>
+        (record.ObservationProfileId, record.ObservationKey ?? LogTelemetryKey.FromOutputRecord(record));
 
-    public void RecordFiltered(SourceEvent source) => Increment(LogTelemetryKey.FromSourceEvent(source), counts => counts.DiscardedCount++);
+    public void RecordFiltered(SourceEvent source) => RecordFiltered(source, null);
+
+    internal void RecordFiltered(SourceEvent source, string? profileId) =>
+        Increment((profileId, LogTelemetryKey.FromSourceEvent(source)), counts => counts.DiscardedCount++);
 
     public void RecordKeptAfterFilter(ResourceOutputRecord record) => Increment(OutputKey(record), counts => {
         if (record.SchemaConflicts is { Count: > 0 })
@@ -42,7 +46,9 @@ public sealed class AgentObservationAccumulator
             counts.KeptAfterFilterCount++;
     });
 
-    public void RecordRead(SourceEvent source) => Increment(LogTelemetryKey.FromSourceEvent(source), counts => {
+    public void RecordRead(SourceEvent source) => RecordRead(source, null);
+
+    internal void RecordRead(SourceEvent source, string? profileId) => Increment((profileId, LogTelemetryKey.FromSourceEvent(source)), counts => {
         counts.ReadCount++;
         _lastEventUtc = source.Metadata.OriginalTimestamp?.ToUniversalTime();
     });
@@ -66,16 +72,22 @@ public sealed class AgentObservationAccumulator
         lock (_gate)
         {
             return _counts
-                .OrderBy(pair => pair.Key.SourceType, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(pair => pair.Key.Channel, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(pair => pair.Key.Provider, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(pair => pair.Key.EventId)
-                .Select(pair => pair.Value.ToObservation(pair.Key, metadata))
+                .OrderBy(pair => pair.Key.ProfileId, StringComparer.Ordinal)
+                .ThenBy(pair => pair.Key.LogKey.SourceType, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(pair => pair.Key.LogKey.Channel, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(pair => pair.Key.LogKey.Provider, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(pair => pair.Key.LogKey.EventId)
+                .Select(pair => pair.Value.ToObservation(pair.Key.LogKey, metadata with {
+                    ProfileId = pair.Key.ProfileId,
+                    FilterId = null,
+                    WindowStart = null,
+                    WindowEnd = null
+                }))
                 .ToArray();
         }
     }
 
-    private void Increment(LogTelemetryKey key, Action<MutableCounts> increment)
+    private void Increment((string? ProfileId, LogTelemetryKey LogKey) key, Action<MutableCounts> increment)
     {
         lock (_gate)
         {

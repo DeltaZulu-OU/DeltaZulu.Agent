@@ -1,4 +1,6 @@
 using System.Runtime.ExceptionServices;
+using System.Reactive.Linq;
+using DeltaZulu.Pipeline.Core.Profiles;
 using DeltaZulu.Pipeline.Core;
 using DeltaZulu.Pipeline.Core.Abstractions;
 using DeltaZulu.Pipeline.Core.Events;
@@ -56,7 +58,7 @@ public sealed class AgentRuntime
             source => ExecuteBinding(binding, reloadableExecutor, source, cancellationToken),
             writer,
             _observations,
-            ResourceOutputEnricher.EnrichAfterFilter);
+            ResourceOutputEnricher.EnrichAfterFilter) { ObserveSourceReads = false };
 
         try
         {
@@ -100,10 +102,23 @@ public sealed class AgentRuntime
         IObservable<SourceEvent> source,
         CancellationToken cancellationToken) =>
         reloadableExecutor is null
-            ? binding.Executor.Execute(source, binding.Profile, cancellationToken,
-                _observations is null ? null : _observations.RecordFiltered)
-            : reloadableExecutor.Execute(source, cancellationToken,
-                _observations is null ? null : _observations.RecordFiltered);
+            ? ExecuteProfile(binding.Executor, source, binding.Profile, cancellationToken, _observations)
+            : reloadableExecutor.Execute(source, cancellationToken, _observations);
+
+    internal static IObservable<ResourceOutputRecord> ExecuteProfile(
+        IProfileExecutor executor, IObservable<SourceEvent> source, ResourceProfile profile,
+        CancellationToken cancellationToken, AgentObservationAccumulator? observations)
+    {
+        if (observations is null)
+            return executor.Execute(source, profile, cancellationToken);
+
+        // Capture the active profile identity at subscription construction,
+        // not at output completion or from potentially relayed metadata.
+        var profileId = profile.Id;
+        return executor.Execute(source.Do(item => observations.RecordRead(item, profileId)),
+                profile, cancellationToken, item => observations.RecordFiltered(item, profileId))
+            .Select(record => record with { ObservationProfileId = profileId });
+    }
 
     private AgentRuntimeResult HandleSingleBindingFailure(ProfileBinding binding, List<string> warnings, Exception exception)
     {
@@ -221,7 +236,7 @@ public sealed class AgentRuntime
             source => ExecuteBinding(binding, reloadableExecutor, source, cancellationToken),
             writer,
             _observations,
-            ResourceOutputEnricher.EnrichAfterFilter);
+            ResourceOutputEnricher.EnrichAfterFilter) { ObserveSourceReads = false };
 
         binding.Executor.ValidateProfile(binding.ProfileReloads?.Current ?? binding.Profile);
         using var subscription = pipeline.Start(cancellationToken);
