@@ -295,6 +295,48 @@ public sealed class AgentRuntimeTests
         Assert.IsTrue(sink.Records.All(record => Equals(record.Metadata["profileId"], "initial")));
     }
 
+    [TestMethod]
+    public void SingleBinding_AsynchronousSinkCompletionFailureFailsRuntime()
+    {
+        using var source = new Subject<SourceEvent>();
+        var input = new ObservableInput(source);
+        var failure = new IOException("sink completion failed");
+        var sink = new RecordingSink { CompletionFailure = failure };
+        var runtime = new AgentRuntime([new ProfileBinding(input, CreateProfile(), new PassthroughExecutor())], sink);
+        var run = Task.Run(() => runtime.Run(TestContext.CancellationToken));
+        Assert.IsTrue(input.Opened.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+        source.OnNext(CreateEvent("before-completion"));
+        try
+        {
+            source.OnCompleted();
+        }
+        catch (IOException ex) when (ReferenceEquals(ex, failure))
+        {
+            // The producer may observe the terminal sink error. The runtime
+            // must also report it rather than treating completion as successful.
+        }
+
+        Assert.IsTrue(run.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+        Assert.HasCount(1, sink.Records);
+        Assert.IsFalse(run.Result.Success);
+        Assert.AreSame(failure, run.Result.Error);
+    }
+
+    [TestMethod]
+    public void SingleBinding_OptionalProfileCannotSuppressSinkCompletionFailure()
+    {
+        var failure = new IOException("sink completion failed");
+        var sink = new RecordingSink { CompletionFailure = failure };
+        var input = new TestInput([CreateEvent("before-completion")]);
+        var binding = new ProfileBinding(input, CreateProfile(mandatory: false), new PassthroughExecutor());
+
+        var result = new AgentRuntime([binding], sink).Run(TestContext.CancellationToken);
+
+        Assert.HasCount(1, sink.Records);
+        Assert.IsFalse(result.Success);
+        Assert.AreSame(failure, result.Error);
+    }
+
     private static ResourceProfile CreateProfile(string id = "test", bool mandatory = true) => new() {
         SchemaVersion = 1,
         Id = id,
@@ -417,6 +459,7 @@ public sealed class AgentRuntimeTests
         private readonly List<ResourceOutputRecord> _records = [];
 
         public string Name => "recording";
+        public Exception? CompletionFailure { get; init; }
 
         public IReadOnlyList<ResourceOutputRecord> Records {
             get {
@@ -439,7 +482,10 @@ public sealed class AgentRuntimeTests
         { }
 
         public void OnCompleted()
-        { }
+        {
+            if (CompletionFailure is not null)
+                throw CompletionFailure;
+        }
 
         public void Dispose()
         { }
