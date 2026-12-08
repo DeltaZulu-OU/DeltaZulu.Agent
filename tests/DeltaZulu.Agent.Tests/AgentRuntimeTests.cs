@@ -457,6 +457,7 @@ public sealed class AgentRuntimeTests
         using var release = new ManualResetEventSlim(false);
         using var writeCompleted = new ManualResetEventSlim(false);
         using var terminal = new ManualResetEventSlim(false);
+        using var timedOut = new ManualResetEventSlim(false);
         var observations = new AgentObservationAccumulator();
         var sink = new RecordingSink {
             BeforeWrite = () => {
@@ -470,7 +471,10 @@ public sealed class AgentRuntimeTests
         var runtime = new AgentRuntime([
             new ProfileBinding(new TestInput([CreateEvent("first")]), CreateProfile("first"), new PassthroughExecutor()),
             new ProfileBinding(new TestInput([CreateEvent("second")]), CreateProfile("second"), new PassthroughExecutor())
-        ], sink, observations) { OutputDrainTimeout = TimeSpan.FromMilliseconds(250) };
+        ], sink, observations, warn: message => {
+            if (message.StartsWith("Channel drain did not complete", StringComparison.Ordinal))
+                timedOut.Set();
+        }) { OutputDrainTimeout = TimeSpan.FromMilliseconds(250) };
         var run = Task.Run(() => runtime.Run(TestContext.CancellationToken));
         var metadata = new CollectorObservationMetadata { AgentId = "test-agent", HostId = "test-host" };
         try
@@ -479,7 +483,9 @@ public sealed class AgentRuntimeTests
             Assert.IsTrue(SpinWait.SpinUntil(() =>
                 observations.SnapshotPipelineCounts(metadata).Sum(c => c.ForwardAttemptedCount) == 2,
                 TimeSpan.FromSeconds(5)));
-            Assert.AreNotSame(run, await Task.WhenAny(run, Task.Delay(1500, TestContext.CancellationToken)),
+            Assert.IsTrue(timedOut.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken),
+                "Drain timeout must be reported before the reader terminates.");
+            Assert.IsFalse(run.IsCompleted,
                 "Runtime returned to the sink owner while the output reader was still active.");
             var pending = observations.SnapshotPipelineCounts(metadata);
             Assert.AreEqual(2L, pending.Sum(c => c.PendingForwardCount));

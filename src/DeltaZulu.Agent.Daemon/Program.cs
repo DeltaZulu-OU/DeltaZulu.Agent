@@ -152,6 +152,21 @@ internal sealed class ForwarderDaemonService(string configPath, ILogger<Forwarde
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        try
+        {
+            await RunDaemonAsync(stoppingToken);
+        }
+        finally
+        {
+            // BackgroundService.Dispose requests cancellation but does not
+            // establish termination. The execution owns these resources
+            // until the runtime and its output reader have returned.
+            DisposeResources();
+        }
+    }
+
+    private async Task RunDaemonAsync(CancellationToken stoppingToken)
+    {
         var configuration = new YamlForwarderDaemonConfigurationLoader().LoadFile(configPath);
         StartingAgentDaemon(logger, configuration.Id, configPath, null);
         ApplyResourceQuotas(configuration);
@@ -232,14 +247,14 @@ internal sealed class ForwarderDaemonService(string configPath, ILogger<Forwarde
 #endif
     }
 
-    public override void Dispose()
+    private void DisposeResources()
     {
         for (var index = _disposables.Count - 1; index >= 0; index--)
         {
             _disposables[index].Dispose();
         }
 
-        base.Dispose();
+        _disposables.Clear();
     }
 
     private IReadOnlyList<ProfileBinding> CreateBindings(ForwarderDaemonConfiguration configuration)

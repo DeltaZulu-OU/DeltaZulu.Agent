@@ -173,7 +173,19 @@ public sealed class AgentRuntime
             // Do not cancel the join: subscriptions must finish disposal
             // before the runtime relinquishes their resources.
             all.GetAwaiter().GetResult();
-            mux.Complete();
+            if (!mux.TryComplete())
+            {
+                // A drain deadline is a failure observation, not a transfer
+                // of ownership of the still-running output reader.
+                try
+                {
+                    _warn?.Invoke($"Channel drain did not complete within {OutputDrainTimeout.TotalSeconds}s; waiting for the active output reader to terminate.");
+                }
+                finally
+                {
+                    mux.WaitForTermination();
+                }
+            }
         }
 
         cancellationToken.ThrowIfCancellationRequested();

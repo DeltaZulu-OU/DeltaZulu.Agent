@@ -46,14 +46,19 @@ public sealed class ChannelOutputMultiplexer : IOutputWriter
 
     internal Task<Exception> Failure => _failure.Task;
 
-    public void Complete()
+    public void Complete() => TryComplete();
+
+    internal bool TryComplete()
     {
         CompleteChannel();
-        if (!_reader.Wait(DrainTimeout))
-        {
-            CaptureError(new TimeoutException($"Channel drain did not complete within {DrainTimeout.TotalSeconds}s."));
-        }
+        if (_reader.Wait(DrainTimeout))
+            return true;
+
+        CaptureError(new TimeoutException($"Channel drain did not complete within {DrainTimeout.TotalSeconds}s."));
+        return false;
     }
+
+    internal void WaitForTermination() => _reader.GetAwaiter().GetResult();
 
     public void Dispose() => Complete();
 
