@@ -137,6 +137,7 @@ The utilization plan requires the agent to report what crossed the agent output 
 - A record should count as failed at the local acceptance boundary when the output layer definitively rejects or fails it. Remote retry exhaustion and dead-letter policy are separate subsequent transport/chunk outcomes, not retroactive local acceptance failures.
 - If the buffer accepts a record but delivery is still unresolved, the agent should avoid falsely counting it as centrally stored or successfully delivered to the server.
 - Buffer health metrics should be linked to forwarding observations so the server can separate collection/filter issues from output/backpressure issues.
+- Forwarder health reports cumulative batch attempts (`transportSendAttemptsTotal`) and accepted matching batch acknowledgements (`transportSendSuccessesTotal`), plus the corresponding record occurrences (`transportRecordAttemptsTotal`, `transportRecordsAcknowledgedTotal`). Retries increase attempt counts, and recovered/replayed records can be counted again. Acknowledgements are not unique acquisitions or proof of central storage; local chunk completion and configured discard/dead-letter outcomes remain separate.
 
 ## Explicitly out of scope for the agent
 

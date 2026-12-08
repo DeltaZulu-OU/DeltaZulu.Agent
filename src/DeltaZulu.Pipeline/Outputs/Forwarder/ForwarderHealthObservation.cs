@@ -53,6 +53,8 @@ public sealed record ForwarderHealthObservation
         {
             eventFields["transportSendAttemptsTotal"] = transport.SendAttemptsTotal;
             eventFields["transportSendSuccessesTotal"] = transport.SendSuccessesTotal;
+            eventFields["transportRecordAttemptsTotal"] = transport.RecordAttemptsTotal;
+            eventFields["transportRecordsAcknowledgedTotal"] = transport.RecordsAcknowledgedTotal;
             eventFields["transportTransientFailuresTotal"] = transport.TransientFailuresTotal;
             eventFields["transportPermanentFailuresTotal"] = transport.PermanentFailuresTotal;
             eventFields["transportChunksDeadLetteredTotal"] = transport.ChunksDeadLetteredTotal;

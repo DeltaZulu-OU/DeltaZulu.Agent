@@ -985,6 +985,8 @@ public sealed class ForwarderTests
                 Transport = new ForwarderTransportSnapshot {
                     SendAttemptsTotal = 12,
                     SendSuccessesTotal = 9,
+                    RecordAttemptsTotal = 12,
+                    RecordsAcknowledgedTotal = 6,
                     TransientFailuresTotal = 3,
                     PermanentFailuresTotal = 0,
                     ChunksDeadLetteredTotal = 0,

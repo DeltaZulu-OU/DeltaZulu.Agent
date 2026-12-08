@@ -21,6 +21,8 @@ internal sealed class ForwarderOutputWorker
     private long _permanentFailures;
     private int _running;
     private long _sendAttempts;
+    private long _recordAttempts;
+    private long _recordsAcknowledged;
     private long _sendSuccesses;
     private long _transientFailures;
 
@@ -57,6 +59,8 @@ internal sealed class ForwarderOutputWorker
     public ForwarderTransportSnapshot GetSnapshot() => new() {
         SendAttemptsTotal = Interlocked.Read(ref _sendAttempts),
         SendSuccessesTotal = Interlocked.Read(ref _sendSuccesses),
+        RecordAttemptsTotal = Interlocked.Read(ref _recordAttempts),
+        RecordsAcknowledgedTotal = Interlocked.Read(ref _recordsAcknowledged),
         TransientFailuresTotal = Interlocked.Read(ref _transientFailures),
         PermanentFailuresTotal = Interlocked.Read(ref _permanentFailures),
         ChunksDeadLetteredTotal = Interlocked.Read(ref _chunksDeadLettered),
@@ -156,8 +160,18 @@ internal sealed class ForwarderOutputWorker
             ack = await _sendPipeline.ExecuteAsync(
                 async token => {
                     Interlocked.Increment(ref _sendAttempts);
+                    Interlocked.Add(ref _recordAttempts, batch.Records.Count);
                     RecordActivity();
-                    return await _transport.SendAsync(batch, token);
+                    var response = await _transport.SendAsync(batch, token);
+                    // A transport acknowledgement must identify this batch.
+                    // A mismatch is not evidence that these records were committed.
+                    return response.BatchId == batch.BatchId
+                        ? response
+                        : new DeliveryAck {
+                            BatchId = batch.BatchId,
+                            Accepted = false,
+                            Reason = $"Acknowledgement batch ID {response.BatchId} does not match sent batch {batch.BatchId}."
+                        };
                 },
                 cancellationToken);
             failureReason = ack.Accepted ? null : ack.Reason ?? "Forwarder batch was not acknowledged.";
@@ -174,6 +188,7 @@ internal sealed class ForwarderOutputWorker
         if (ack is { Accepted: true })
         {
             Interlocked.Increment(ref _sendSuccesses);
+            Interlocked.Add(ref _recordsAcknowledged, batch.Records.Count);
             RecordActivity();
             await _reader.CompleteAsync(chunk, cancellationToken);
             return;

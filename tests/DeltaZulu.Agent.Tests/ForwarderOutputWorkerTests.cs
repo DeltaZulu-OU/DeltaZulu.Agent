@@ -122,6 +122,44 @@ public sealed class ForwarderOutputWorkerTests
         var snapshot = worker.GetSnapshot();
         Assert.AreEqual(2L, snapshot.SendAttemptsTotal);
         Assert.AreEqual(0L, snapshot.SendSuccessesTotal);
+        Assert.AreEqual(2L, snapshot.RecordAttemptsTotal);
+        Assert.AreEqual(0L, snapshot.RecordsAcknowledgedTotal);
+    }
+
+    [TestMethod]
+    public async Task RunAsync_MultipleRecordsCountAttemptsAndMatchingAcknowledgementsSeparately()
+    {
+        using var directory = new TemporaryDirectory();
+        var reader = new StubBufferReader();
+        var attempts = 0;
+        var transport = new CallbackTransport(batch => {
+            Assert.HasCount(3, batch.Records);
+            attempts++;
+            return new DeliveryAck {
+                BatchId = attempts == 1 ? Guid.Empty : batch.BatchId,
+                Accepted = attempts != 2,
+                Reason = attempts == 2 ? "retry" : null
+            };
+        });
+        var worker = new ForwarderOutputWorker(reader, transport, new ForwarderRetryConfiguration {
+            MaxAttempts = 3,
+            BaseDelay = TimeSpan.FromMilliseconds(1),
+            MaxDelay = TimeSpan.FromMilliseconds(10)
+        });
+        var chunk = await CreateChunkOnDiskAsync(directory.Path, declaredRecordCount: 3, actualRecordCount: 3);
+        await reader.EnqueueAsync(chunk);
+        reader.CompleteChannel();
+        await worker.RunAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual(3, attempts);
+        Assert.HasCount(1, reader.Completed);
+        Assert.AreEqual(chunk.Id, reader.Completed[0].Id);
+        Assert.IsEmpty(reader.DeadLettered);
+        var snapshot = worker.GetSnapshot();
+        Assert.AreEqual(3L, snapshot.SendAttemptsTotal);
+        Assert.AreEqual(1L, snapshot.SendSuccessesTotal);
+        Assert.AreEqual(9L, snapshot.RecordAttemptsTotal);
+        Assert.AreEqual(3L, snapshot.RecordsAcknowledgedTotal);
     }
 
     [TestMethod]
@@ -253,20 +291,24 @@ public sealed class ForwarderOutputWorkerTests
     private static async Task<StoredChunk> CreateChunkOnDiskAsync(
         string directoryPath,
         int declaredRecordCount = 1,
-        IRecordSerializer<ForwardLogRecord>? serializer = null)
+        IRecordSerializer<ForwardLogRecord>? serializer = null,
+        int actualRecordCount = 1)
     {
         await using var host = new DurableBufferHost<ForwardLogRecord>(
             new DurableBufferOptions {
                 StoragePath = directoryPath,
-                MaxChunkRecords = 1,
-                MaxChunkBytes = 4096,
+                MaxChunkRecords = actualRecordCount,
+                MaxChunkBytes = 16384,
                 MaxChunkAge = TimeSpan.FromMinutes(5)
             },
             serializer ?? new ForwarderDeliveryRecordSerializer());
 
         await host.StartAsync(CancellationToken.None);
-        var result = await host.Writer.WriteAsync(CreateRecord(), CancellationToken.None);
-        Assert.IsTrue(result.IsAccepted, $"Expected durable buffer to accept the test record, but got {result.Status}.");
+        for (var i = 0; i < actualRecordCount; i++)
+        {
+            var result = await host.Writer.WriteAsync(CreateRecord(), CancellationToken.None);
+            Assert.IsTrue(result.IsAccepted, $"Expected durable buffer to accept the test record, but got {result.Status}.");
+        }
 
         var chunk = await host.Reader.SealedChunks.ReadAsync(CancellationToken.None);
         if (declaredRecordCount == chunk.Metadata.RecordCount)
