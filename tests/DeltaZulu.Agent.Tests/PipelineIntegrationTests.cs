@@ -89,6 +89,62 @@ public sealed class PipelineIntegrationTests
     }
 
     [TestMethod]
+    public void ResourcePipeline_QueueAdmissionDoesNotCountAsCompletedOutput()
+    {
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        using var mux = new ChannelOutputMultiplexer(new GatedSink(entered, release));
+        var observations = new AgentObservationAccumulator();
+        var pipeline = new ResourcePipeline(new TestInput([CreateEvent("queued")]),
+            source => source.Select(item => ResourceOutputRecord.FromSource(item)),
+            mux, observations);
+        using var subscription = pipeline.Start(TestContext.CancellationToken);
+        var metadata = new CollectorObservationMetadata { AgentId = "test-agent", HostId = "test-host" };
+        try
+        {
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+            Assert.AreEqual(0L, observations.SnapshotPipelineCounts(metadata).Single().ForwardedCount,
+                "Admission to the channel is not sink acceptance.");
+        }
+        finally
+        {
+            release.Set();
+            mux.Complete();
+        }
+
+        Assert.IsNull(mux.Error);
+        Assert.AreEqual(1L, observations.SnapshotPipelineCounts(metadata).Single().ForwardedCount);
+    }
+
+    [TestMethod]
+    public void ResourcePipeline_BufferRejectionDoesNotCountAsAcceptedOutput()
+    {
+        using var directory = new TemporaryDirectory();
+        using var sink = new DeltaZulu.Pipeline.Outputs.Forwarder.BufferedForwarderSink(
+            new DeltaZulu.DurableBuffer.Configuration.DurableBufferOptions {
+                StoragePath = directory.Path,
+                MaxChunkRecords = 1,
+                MaxChunkBytes = 4096,
+                MaxChunkAge = TimeSpan.FromMinutes(5)
+            }, new AcceptingTransport(), cancellationToken: TestContext.CancellationToken);
+        var observations = new AgentObservationAccumulator();
+        var pipeline = new ResourcePipeline(new TestInput([CreateEvent(new string('x', 8192)), CreateEvent("valid")]),
+            source => source.Select(item => ResourceOutputRecord.FromSource(item)),
+            sink, observations);
+        using var subscription = pipeline.Start(TestContext.CancellationToken);
+
+        var health = sink.GetHealthSnapshot();
+        Assert.AreEqual(1L, health.Buffer.RecordsRejectedTotal);
+        Assert.AreEqual(1L, health.Buffer.RecordsAcceptedTotal);
+        var counts = observations.SnapshotPipelineCounts(new CollectorObservationMetadata {
+            AgentId = "test-agent", HostId = "test-host"
+        }).Single();
+        Assert.AreEqual(2L, counts.ReadCount);
+        Assert.AreEqual(1L, counts.ForwardedCount,
+            "A rejected durable-buffer write must not count as accepted output.");
+    }
+
+    [TestMethod]
     public void ForwardLogRecord_JsonRoundTrip()
     {
         var metadata = new Dictionary<string, object?> {
@@ -343,6 +399,28 @@ public sealed class PipelineIntegrationTests
 
         public void Dispose()
         { }
+    }
+
+    private sealed class GatedSink(ManualResetEventSlim entered, ManualResetEventSlim release) : IOutputWriter
+    {
+        public string Name => "gated";
+
+        public void OnNext(ResourceOutputRecord value)
+        {
+            entered.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(15)))
+                throw new TimeoutException("Test did not release the sink.");
+        }
+
+        public void OnCompleted() { }
+        public void OnError(Exception error) { }
+        public void Dispose() { }
+    }
+
+    private sealed class AcceptingTransport : IDeliveryTransport
+    {
+        public ValueTask<DeliveryAck> SendAsync(ForwardLogBatch batch, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(new DeliveryAck { BatchId = batch.BatchId, Accepted = true });
     }
 
     private sealed class RecordingSink : IOutputWriter
