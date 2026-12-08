@@ -84,6 +84,85 @@ public sealed class ForwarderTests
     }
 
     [TestMethod]
+    public void BufferedForwarderSink_CancelledSourceFlushesOpenChunkForReplay()
+    {
+        using var directory = new TemporaryDirectory();
+        using var cancellation = new CancellationTokenSource();
+        var options = new DurableBuffer.Configuration.DurableBufferOptions {
+            StoragePath = directory.Path,
+            MaxChunkRecords = 100,
+            MaxChunkBytes = 4096,
+            MaxChunkAge = TimeSpan.FromMinutes(5)
+        };
+
+        using (var sink = new BufferedForwarderSink(options, new CancelledTransport(), cancellationToken: cancellation.Token))
+        {
+            sink.OnNext(CreateTestOutputRecord());
+            Assert.AreEqual(1L, sink.GetHealthSnapshot().Buffer.RecordsAcceptedTotal);
+            Assert.IsGreaterThan(0L, sink.GetHealthSnapshot().Buffer.OpenChunkBytes);
+            cancellation.Cancel();
+            // The producer cancellation must not cancel the final local persistence operation.
+            sink.OnCompleted();
+            Assert.AreEqual(0L, sink.GetHealthSnapshot().Buffer.OpenChunkBytes);
+        }
+
+        var transport = new CapturingTransport();
+        using var recovered = new BufferedForwarderSink(options, transport);
+        recovered.OnCompleted();
+        Assert.IsNotNull(transport.Batch);
+        Assert.HasCount(1, transport.Batch.Records);
+        Assert.AreEqual("42", transport.Batch.Records[0].RecordId);
+    }
+
+    [TestMethod]
+    public async Task BufferedForwarderSink_DisposeWaitsForConcurrentCompletion()
+    {
+        using var directory = new TemporaryDirectory();
+        var transport = new GatedTransport();
+        var options = new DurableBuffer.Configuration.DurableBufferOptions {
+            StoragePath = directory.Path,
+            MaxChunkRecords = 1,
+            MaxChunkBytes = 4096,
+            MaxChunkAge = TimeSpan.FromMinutes(5)
+        };
+        using var sink = new BufferedForwarderSink(options, transport);
+        var token = TestContext.CancellationToken;
+        sink.OnNext(CreateTestOutputRecord());
+        await transport.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+        var stop = Task.Factory.StartNew(sink.OnCompleted, CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        var disposing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? dispose = null;
+        try
+        {
+            Assert.IsTrue(SpinWait.SpinUntil(
+                () => sink.GetHealthSnapshot().Buffer.DispatcherWaitReason == DispatchWaitReason.Stopping,
+                TimeSpan.FromSeconds(10)));
+            dispose = Task.Factory.StartNew(() => {
+                disposing.TrySetResult();
+                sink.Dispose();
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            await disposing.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+
+            // The send remains deliberately blocked while completion is draining.
+            // A concurrent disposer must not return or dispose the transport.
+            var winner = await Task.WhenAny(dispose, Task.Delay(TimeSpan.FromMilliseconds(500), token));
+            Assert.AreNotSame(dispose, winner, "Dispose returned while completion still owned the transport.");
+            Assert.IsFalse(transport.Disposed);
+        }
+        finally
+        {
+            transport.Release.TrySetResult();
+            await stop.WaitAsync(TimeSpan.FromSeconds(15), token);
+            if (dispose is not null)
+                await dispose.WaitAsync(TimeSpan.FromSeconds(15), token);
+        }
+
+        Assert.IsTrue(transport.Disposed);
+        Assert.IsFalse(transport.DisposedWhileSending);
+    }
+
+    [TestMethod]
     public void BufferedForwarderSink_PermanentFailure_DeadLettersChunk()
     {
         using var directory = new TemporaryDirectory();
@@ -930,6 +1009,46 @@ public sealed class ForwarderTests
         }
 
         public ValueTask<DeliveryAck> SendAsync(ForwardLogBatch batch, CancellationToken cancellationToken = default) => ValueTask.FromResult(_handler(batch));
+    }
+
+    private sealed class CancelledTransport : IDeliveryTransport
+    {
+        public ValueTask<DeliveryAck> SendAsync(ForwardLogBatch batch, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(new DeliveryAck { BatchId = batch.BatchId, Accepted = false });
+        }
+    }
+
+    private sealed class GatedTransport : IDeliveryTransport, IDisposable
+    {
+        private int _sending;
+        private int _disposed;
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool Disposed => Volatile.Read(ref _disposed) != 0;
+        public bool DisposedWhileSending { get; private set; }
+
+        public async ValueTask<DeliveryAck> SendAsync(ForwardLogBatch batch, CancellationToken cancellationToken = default)
+        {
+            Volatile.Write(ref _sending, 1);
+            Entered.TrySetResult();
+            try
+            {
+                await Release.Task.WaitAsync(cancellationToken);
+                return new DeliveryAck { BatchId = batch.BatchId, Accepted = true };
+            }
+            finally
+            {
+                Volatile.Write(ref _sending, 0);
+            }
+        }
+
+        public void Dispose()
+        {
+            DisposedWhileSending = Volatile.Read(ref _sending) != 0;
+            Volatile.Write(ref _disposed, 1);
+        }
     }
 
     private sealed class CapturingTransport : IDeliveryTransport
