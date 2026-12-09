@@ -25,6 +25,46 @@ public sealed class SyslogTests
     }
 
     [TestMethod]
+    [DataRow("2024-03-09T10:11:12Z", 0)]
+    [DataRow("2024-03-09T12:11:12+02:00", 0)]
+    [DataRow("2024-03-09T05:11:12-05:00", 0)]
+    [DataRow("2024-03-09T10:11:12.123456Z", 1234560)]
+    public void Parse_Rfc5424Timestamp_UsesSourceInstant(string token, int fractionTicks)
+    {
+        var raw = $"<34>1 {token} host app 123 ID47 - payload";
+        var parser = new LightweightSyslogParser();
+        var evt = parser.Parse(raw, "live");
+        var replay = parser.Parse(raw, "replay");
+        var expected = new DateTimeOffset(2024, 3, 9, 10, 11, 12, TimeSpan.Zero).AddTicks(fractionTicks);
+        Assert.AreEqual(expected, evt.Metadata.OriginalTimestamp);
+        Assert.AreEqual(TimeSpan.Zero, evt.Metadata.OriginalTimestamp!.Value.Offset);
+        Assert.AreEqual(expected, replay.Metadata.OriginalTimestamp);
+        Assert.AreEqual(expected, ((DateTimeOffset)evt.Fields["Timestamp"]!).ToUniversalTime());
+        Assert.AreEqual(raw, evt.Fields["RawMessage"]);
+        Assert.IsTrue(evt.Metadata.RawPreserved);
+    }
+
+    [TestMethod]
+    [DataRow("<34>1 - host app 123 ID47 - payload")]
+    [DataRow("<34>1 2024-03-09T10:11:12 host app 123 ID47 - payload")]
+    [DataRow("<34>1 2024-03-09T10:11:12.1234567Z host app 123 ID47 - payload")]
+    [DataRow("<34>1 2024-03-09t10:11:12z host app 123 ID47 - payload")]
+    [DataRow("<34>1 2024-02-30T10:11:12Z host app 123 ID47 - payload")]
+    [DataRow("<34>1 2024-03-09T10:11:60Z host app 123 ID47 - payload")]
+    [DataRow("<34>Mar  9 10:11:12 host app: payload")]
+    [DataRow("plain message")]
+    public void Parse_UnestablishedSourceTime_DoesNotInventInstant(string raw)
+    {
+        var evt = new LightweightSyslogParser().Parse(raw, "file");
+        Assert.IsNull(evt.Metadata.OriginalTimestamp);
+        Assert.IsTrue(!evt.Fields.TryGetValue("Timestamp", out var time) || time is null,
+            "An unestablished source instant must not survive as a typed timestamp field.");
+        Assert.AreEqual(raw, evt.Fields["RawMessage"]);
+        Assert.IsTrue(evt.Metadata.RawPreserved);
+        Assert.IsInstanceOfType<DateTimeOffset>(evt.Fields["ReceivedAt"]);
+    }
+
+    [TestMethod]
     public void Parse_Rfc3164Message_ExtractsProcessAndQuotedKeyValues()
     {
         var evt = new LightweightSyslogParser().Parse("<38>Mar  9 10:11:12 web sudo[321]: action=\"session opened\" path=\"/tmp/a\\\\b\" user=root", "file");
