@@ -1,3 +1,4 @@
+using System.Globalization;
 using DeltaZulu.Pipeline.Core.Events;
 
 namespace DeltaZulu.Pipeline.Inputs.Auditd;
@@ -97,12 +98,43 @@ public sealed class AuditdEventAssembler
             Platform = "linux",
             Hostname = Environment.MachineName,
             ParserName = nameof(AuditdEventAssembler),
+            OriginalTimestamp = ParseOriginalTimestamp(id),
             RawPreserved = true
         };
 
         return new SourceEvent(metadata, eventFields) {
             NativeSchema = "LinuxAuditd.AssembledEvent", DeclaredFieldTypes = declarations
         };
+    }
+
+    private static DateTimeOffset? ParseOriginalTimestamp(string id)
+    {
+        // Linux audit IDs carry Unix epoch seconds, a decimal fraction and
+        // a serial. Never consult the acquisition clock or local timezone.
+        var value = id.AsSpan();
+        var colon = value.IndexOf(':');
+        var dot = value.IndexOf('.');
+        if (dot <= 0 || colon <= dot + 1 ||
+            !ulong.TryParse(value[(colon + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out _) ||
+            !long.TryParse(value[..dot], NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) ||
+            seconds > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+        {
+            return null;
+        }
+
+        var fraction = value[(dot + 1)..colon];
+        if (fraction.Length > 7 ||
+            !long.TryParse(fraction, NumberStyles.None, CultureInfo.InvariantCulture, out var ticks))
+        {
+            return null;
+        }
+
+        // Scale the decimal fraction exactly to the existing 100 ns carrier.
+        // Unrepresentable precision is not silently rounded into an instant.
+        for (var i = fraction.Length; i < 7; i++)
+            ticks *= 10;
+
+        return DateTimeOffset.FromUnixTimeSeconds(seconds).AddTicks(ticks);
     }
 
     private static Dictionary<string, object?> NormalizeRecord(AuditdRecord record)
