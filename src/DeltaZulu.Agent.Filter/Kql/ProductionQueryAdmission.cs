@@ -19,11 +19,15 @@ internal static class ProductionQueryAdmission
     }
 
     // Candidate only: production activation and mandatory migration are separate gates.
-    internal static EventTimeBinding CompileEventTime(string query, string table, DeclaredFieldNormalizer normalizer)
+    internal static EventTimeBinding CompileEventTime(string query, string table, DeclaredFieldNormalizer normalizer) =>
+        CompileEventTime(query, table, normalizer, out _);
+
+    internal static EventTimeBinding CompileEventTime(string query, string table, DeclaredFieldNormalizer normalizer,
+        out QueryFieldLineage lineage)
     {
         var source = normalizer.CreateBindingTable(table);
         var code = KustoCode.ParseAndAnalyze(query, GlobalState.Default.WithDatabase(new DatabaseSymbol("agent", source)));
-        _ = Compile(code, table, normalizer, allowTimestampConversion: true);
+        lineage = Compile(code, table, normalizer, allowTimestampConversion: true);
         return EventTimeBinding.FromBoundQuery(code, source, normalizer);
     }
 

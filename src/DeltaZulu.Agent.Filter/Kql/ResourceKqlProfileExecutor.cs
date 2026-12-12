@@ -154,7 +154,26 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
 
     public IObservable<ResourceOutputRecord> Execute(
         IObservable<SourceEvent> source, ResourceProfile profile,
-        CancellationToken cancellationToken, Action<SourceEvent>? onFiltered)
+        CancellationToken cancellationToken, Action<SourceEvent>? onFiltered) =>
+        ExecuteCore(source, profile, cancellationToken, onFiltered, null);
+
+    // Explicit qualification path through the production executor. Do not
+    // activate the new contract for existing profiles before migration.
+    internal IObservable<ResourceOutputRecord> ExecuteWithEventTime(
+        IObservable<SourceEvent> source, ResourceProfile profile,
+        CancellationToken cancellationToken, Action<SourceEvent>? onFiltered,
+        Action<SourceEvent, EventTimeBinding, DateTime?> onPrepared)
+    {
+        ArgumentNullException.ThrowIfNull(onPrepared);
+        if (_interactive)
+            throw new InvalidOperationException("EventTime capture requires production query admission.");
+        return ExecuteCore(source, profile, cancellationToken, onFiltered, onPrepared);
+    }
+
+    private IObservable<ResourceOutputRecord> ExecuteCore(
+        IObservable<SourceEvent> source, ResourceProfile profile,
+        CancellationToken cancellationToken, Action<SourceEvent>? onFiltered,
+        Action<SourceEvent, EventTimeBinding, DateTime?>? onPrepared)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(profile);
@@ -188,11 +207,15 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 return Disposable.Empty;
             }
 
+            EventTimeBinding? eventTimeBinding = null;
             if (!_interactive)
             {
                 try
                 {
-                    lineage = ProductionQueryAdmission.Compile(normalizedQuery, observableName, normalizer);
+                    if (onPrepared is null)
+                        lineage = ProductionQueryAdmission.Compile(normalizedQuery, observableName, normalizer);
+                    else
+                        eventTimeBinding = ProductionQueryAdmission.CompileEventTime(normalizedQuery, observableName, normalizer, out lineage);
                 }
                 catch (Exception ex)
                 {
@@ -208,6 +231,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
             // cancellation) so exactly one of them wins, regardless of which fires first.
             var terminalSignaled = 0;
             SourceEvent? capturedSource = null;
+            SourceEvent? originalForCapture = null;
             ResourceOutputRecord? capturedResult = null;
             string? capturedFailure = null;
 
@@ -218,32 +242,54 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
             {
                 // KqlNodeHub must subscribe to kqlRows before the source starts emitting into it.
                 // Otherwise synchronous or finite sources can complete the Subject before the hub sees events.
-                var hub = KqlNodeHub.FromFiles(
-                    kqlRows,
-                    kqlOutput => {
-                        if (_interactive)
-                        {
-                            OnKqlOutput(kqlOutput, profile, observer, capturedSource, lineage, normalizer);
+                Action<KqlOutput> handleOutput = kqlOutput => {
+                    if (_interactive)
+                    {
+                        OnKqlOutput(kqlOutput, profile, observer, capturedSource, lineage, normalizer);
+                        return;
+                    }
+                    if (capturedSource is null || capturedResult is not null)
+                    {
+                        capturedFailure = "output-shape-error";
+                        return;
+                    }
+                    try
+                    {
+                        capturedResult = PreserveProductionEvidence(
+                            kqlOutput.Output.ToDictionary(k => k.Key, v => (object?)v.Value, StringComparer.Ordinal),
+                            capturedSource, profile, lineage, normalizer);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+                    {
+                        capturedFailure = "output-shape-error";
+                    }
+                };
+
+                KqlNodeHub hub;
+                if (eventTimeBinding is { } binding && onPrepared is not null)
+                {
+                    hub = new KqlNodeHub(handleOutput, (_, row) => {
+                        if (Volatile.Read(ref terminalSignaled) != 0 || cancellationToken.IsCancellationRequested)
                             return;
-                        }
-                        if (capturedSource is null || capturedResult is not null)
-                        {
-                            capturedFailure = "output-shape-error";
-                            return;
-                        }
-                        try
-                        {
-                            capturedResult = PreserveProductionEvidence(
-                                kqlOutput.Output.ToDictionary(k => k.Key, v => (object?)v.Value, StringComparer.Ordinal),
-                                capturedSource, profile, lineage, normalizer);
-                        }
-                        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
-                        {
-                            capturedFailure = "output-shape-error";
-                        }
-                    },
-                    observableName,
-                    queryPath);
+                        if (originalForCapture is null || !row.TryGetValue("EventTime", out var value))
+                            throw new InvalidOperationException("Prepared EventTime or source occurrence is missing.");
+                        DateTime? timestamp = value switch {
+                            null => null,
+                            DateTime { Kind: DateTimeKind.Utc } utc => utc,
+                            _ => throw new InvalidOperationException("Prepared EventTime is not a UTC datetime.")
+                        };
+                        onPrepared(originalForCapture, binding, timestamp);
+                    });
+                    disposables.Add(hub._node);
+                    disposables.Add(hub._outputSubscription);
+                    hub._node.AddCslFile(queryPath);
+                    hub.AddInput(observableName, kqlRows);
+                    disposables.Add(hub._inputSubscriptions[observableName]);
+                }
+                else
+                {
+                    hub = KqlNodeHub.FromFiles(kqlRows, handleOutput, observableName, queryPath);
+                }
 
                 foreach (var failedQuery in hub._node.FailedKqlQueryList)
                 {
@@ -278,7 +324,8 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                         _subscriptions.Add(hub._outputSubscription);
                     }
 
-                    disposables.Add(hub._outputSubscription);
+                    if (eventTimeBinding is null)
+                        disposables.Add(hub._outputSubscription);
                 }
 
                 var sourceSubscription = source.Synchronize().Select(sourceEvent => {
@@ -289,6 +336,9 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                         : null;
                     if (!_interactive && incoming.Fields.Keys.Any(name => name.Equals("_metadata", StringComparison.OrdinalIgnoreCase)))
                         collision ??= "_metadata";
+                    if (eventTimeBinding is not null &&
+                        incoming.Fields.Keys.Any(name => name.Equals("EventTime", StringComparison.OrdinalIgnoreCase)))
+                        collision ??= "EventTime";
                     var failure = incoming.QueryFailure ?? (collision is null ? null : "output-collision");
                     return (Original: sourceEvent, Source: conflicts.Count == 0 && failure is null ? NormalizeSource(incoming, normalizer) : incoming,
                         Conflicts: conflicts, Failure: failure);
@@ -315,7 +365,15 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                         Interlocked.Exchange(ref capturedSource, candidate.Source);
                         capturedResult = null;
                         capturedFailure = null;
-                        TryNotifyKqlRows(kqlRows, rows => rows.OnNext(normalizer.CreateQueryRow(candidate.Source.ToKqlRow(), candidate.Source.DeclaredFieldTypes)));
+                        originalForCapture = eventTimeBinding is null ? null : candidate.Original;
+                        try
+                        {
+                            TryNotifyKqlRows(kqlRows, rows => rows.OnNext(normalizer.CreateQueryRow(candidate.Source.ToKqlRow(), candidate.Source.DeclaredFieldTypes)));
+                        }
+                        finally
+                        {
+                            originalForCapture = null;
+                        }
                         if (!_interactive)
                         {
                             // Row-local RxKql execution is synchronous; only this point
