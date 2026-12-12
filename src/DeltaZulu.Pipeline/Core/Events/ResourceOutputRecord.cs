@@ -40,6 +40,11 @@ public sealed record ResourceOutputRecord
     [JsonIgnore]
     public DeltaZulu.Pipeline.Core.Observability.LogTelemetryKey? ObservationKey { get; init; }
 
+    // Local temporal evidence remains independent of the final projected fields.
+    // The transport/storage contract is qualified separately; do not serialize it.
+    [JsonIgnore]
+    internal EventTimeObservation? TemporalEvidence { get; init; }
+
     // Local execution scope, not source or wire metadata.
     [JsonIgnore]
     internal string? ObservationProfileId { get; init; }

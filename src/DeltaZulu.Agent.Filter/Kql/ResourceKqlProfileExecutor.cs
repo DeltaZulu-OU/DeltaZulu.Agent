@@ -350,31 +350,35 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                         Conflicts: conflicts, Failure: failure);
                 }).Subscribe(
                     candidate => {
-                        void ObserveTemporal(bool reached, DateTime? time, string? failure)
+                        EventTimeObservation? ObserveTemporal(bool reached, DateTime? time, string? failure)
                         {
-                            if (eventTimeBinding is { } binding && onTemporal is not null &&
-                                Volatile.Read(ref terminalSignaled) == 0 && !cancellationToken.IsCancellationRequested)
-                                onTemporal(EventTimeObservation.Create(candidate.Original, candidate.Source, binding,
-                                    reached, time, failure));
+                            if (eventTimeBinding is not { } binding ||
+                                Volatile.Read(ref terminalSignaled) != 0 || cancellationToken.IsCancellationRequested)
+                                return null;
+                            var evidence = EventTimeObservation.Create(candidate.Original, candidate.Source,
+                                binding.SourceField, binding.UsesConversion, reached, time, failure);
+                            onTemporal?.Invoke(evidence);
+                            return evidence;
                         }
 
                         if (candidate.Conflicts.Count > 0)
                         {
-                            ObserveTemporal(false, null, "schema-conflict");
+                            var temporal = ObserveTemporal(false, null, "schema-conflict");
                             var retained = ResourceOutputRecord.FromSource(candidate.Source, profile.Id, profile.Version);
                             var metadata = new Dictionary<string, object?>(retained.Metadata, StringComparer.OrdinalIgnoreCase) {
                                 ["queryDisposition"] = "schema-conflict"
                             };
                             observer.OnNext(retained with { Metadata = metadata, SchemaConflicts = candidate.Conflicts,
-                                ObservationKey = LogTelemetryKey.FromSourceEvent(candidate.Original) });
+                                ObservationKey = LogTelemetryKey.FromSourceEvent(candidate.Original), TemporalEvidence = temporal });
                             return;
                         }
 
                         var key = LogTelemetryKey.FromSourceEvent(candidate.Original);
                         if (candidate.Failure is not null)
                         {
-                            ObserveTemporal(false, null, candidate.Failure);
-                            observer.OnNext(RetainQueryFailure(candidate.Source, profile, candidate.Failure) with { ObservationKey = key });
+                            var temporal = ObserveTemporal(false, null, candidate.Failure);
+                            observer.OnNext(RetainQueryFailure(candidate.Source, profile, candidate.Failure) with {
+                                ObservationKey = key, TemporalEvidence = temporal });
                             return;
                         }
 
@@ -401,13 +405,14 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                             capturedSource = null;
                             capturedResult = null;
                             capturedFailure = null;
-                            ObserveTemporal(preparedReached, preparedTime, failure);
+                            var temporal = ObserveTemporal(preparedReached, preparedTime, failure);
                             preparedReached = false;
                             preparedTime = null;
                             if (failure is not null)
-                                observer.OnNext(RetainQueryFailure(candidate.Source, profile, failure) with { ObservationKey = key });
+                                observer.OnNext(RetainQueryFailure(candidate.Source, profile, failure) with {
+                                    ObservationKey = key, TemporalEvidence = temporal });
                             else if (result is not null)
-                                observer.OnNext(result with { ObservationKey = key });
+                                observer.OnNext(result with { ObservationKey = key, TemporalEvidence = temporal });
                             else if (Volatile.Read(ref terminalSignaled) == 0 && !cancellationToken.IsCancellationRequested)
                                 onFiltered?.Invoke(candidate.Original);
                         }

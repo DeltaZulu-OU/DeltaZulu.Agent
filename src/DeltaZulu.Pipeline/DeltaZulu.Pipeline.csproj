@@ -38,6 +38,7 @@
     <ItemGroup>
         <InternalsVisibleTo Include="DeltaZulu.Agent.Tests" />
         <InternalsVisibleTo Include="DeltaZulu.Agent.Runtime" />
+        <InternalsVisibleTo Include="DeltaZulu.Agent.Filter" />
     </ItemGroup>
 
 </Project>

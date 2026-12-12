@@ -23,8 +23,8 @@ public sealed class EventTimeProvenanceTests
         var original = Event(new Dictionary<string, object?> { ["Text"] = text });
         var result = Observe(original, "Source | extend EventTime = todatetime(Text)");
         Assert.AreSame(original, result.Original);
-        Assert.AreEqual("Text", result.Binding.SourceField);
-        Assert.IsTrue(result.Binding.UsesConversion);
+        Assert.AreEqual("Text", result.SourceField);
+        Assert.IsTrue(result.UsesConversion);
         Assert.AreEqual(expected, result.Availability);
         Assert.IsTrue(result.BoundaryReached);
         Assert.IsNull(result.QueryFailure);
@@ -82,7 +82,7 @@ public sealed class EventTimeProvenanceTests
         Assert.AreEqual(raw.UtcDateTime, result.CandidateObservedTime);
         Assert.AreEqual(DateTimeKind.Utc, result.CandidateObservedTime!.Value.Kind);
         Assert.AreEqual(raw, result.Original.Fields["TimeCreated"]);
-        Assert.IsFalse(result.Binding.UsesConversion);
+        Assert.IsFalse(result.UsesConversion);
     }
 
     [TestMethod]

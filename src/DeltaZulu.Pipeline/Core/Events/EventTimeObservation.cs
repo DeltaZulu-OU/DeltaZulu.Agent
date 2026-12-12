@@ -1,8 +1,6 @@
 using System.Text.RegularExpressions;
 using DeltaZulu.Forward;
-using DeltaZulu.Pipeline.Core.Events;
-
-namespace DeltaZulu.Agent.Filter.Kql;
+namespace DeltaZulu.Pipeline.Core.Events;
 
 // Local qualification states, not replacements for collection-null or
 // scalar conversion-loss contracts and not new Forward wire values.
@@ -23,7 +21,8 @@ internal enum EventTimeAvailability
 /// source authority or detection eligibility.</summary>
 internal sealed partial record EventTimeObservation(
     SourceEvent Original,
-    EventTimeBinding Binding,
+    string SourceField,
+    bool UsesConversion,
     bool BoundaryReached,
     DateTime? PreparedTime,
     DateTime? OriginalAcquisitionTime,
@@ -38,9 +37,8 @@ internal sealed partial record EventTimeObservation(
     internal DateTime? CandidateEffectiveTime => CandidateObservedTime ?? OriginalAcquisitionTime;
 
     internal static EventTimeObservation Create(SourceEvent original, SourceEvent normalized,
-        EventTimeBinding binding, bool reached, DateTime? prepared, string? failure)
+        string field, bool usesConversion, bool reached, DateTime? prepared, string? failure)
     {
-        var field = binding.SourceField;
         var present = original.Fields.TryGetValue(field, out var raw);
         ForwardConversionLoss? loss = null;
         ForwardNullReason? nullReason = null;
@@ -62,7 +60,7 @@ internal sealed partial record EventTimeObservation(
             : !HasExplicitClockContext(raw) ? EventTimeAvailability.InsufficientClockContext
             : EventTimeAvailability.CandidateEstablished;
 
-        return new EventTimeObservation(original, binding, reached, prepared, acquisition,
+        return new EventTimeObservation(original, field, usesConversion, reached, prepared, acquisition,
             availability, nullReason, loss, failure);
     }
 
