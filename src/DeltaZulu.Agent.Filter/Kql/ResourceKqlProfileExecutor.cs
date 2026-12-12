@@ -162,18 +162,20 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
     internal IObservable<ResourceOutputRecord> ExecuteWithEventTime(
         IObservable<SourceEvent> source, ResourceProfile profile,
         CancellationToken cancellationToken, Action<SourceEvent>? onFiltered,
-        Action<SourceEvent, EventTimeBinding, DateTime?> onPrepared)
+        Action<SourceEvent, EventTimeBinding, DateTime?> onPrepared,
+        Action<EventTimeObservation>? onTemporal = null)
     {
         ArgumentNullException.ThrowIfNull(onPrepared);
         if (_interactive)
             throw new InvalidOperationException("EventTime capture requires production query admission.");
-        return ExecuteCore(source, profile, cancellationToken, onFiltered, onPrepared);
+        return ExecuteCore(source, profile, cancellationToken, onFiltered, onPrepared, onTemporal);
     }
 
     private IObservable<ResourceOutputRecord> ExecuteCore(
         IObservable<SourceEvent> source, ResourceProfile profile,
         CancellationToken cancellationToken, Action<SourceEvent>? onFiltered,
-        Action<SourceEvent, EventTimeBinding, DateTime?>? onPrepared)
+        Action<SourceEvent, EventTimeBinding, DateTime?>? onPrepared,
+        Action<EventTimeObservation>? onTemporal = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(profile);
@@ -232,6 +234,8 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
             var terminalSignaled = 0;
             SourceEvent? capturedSource = null;
             SourceEvent? originalForCapture = null;
+            bool preparedReached = false;
+            DateTime? preparedTime = null;
             ResourceOutputRecord? capturedResult = null;
             string? capturedFailure = null;
 
@@ -278,6 +282,8 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                             DateTime { Kind: DateTimeKind.Utc } utc => utc,
                             _ => throw new InvalidOperationException("Prepared EventTime is not a UTC datetime.")
                         };
+                        preparedReached = true;
+                        preparedTime = timestamp;
                         onPrepared(originalForCapture, binding, timestamp);
                     });
                     disposables.Add(hub._node);
@@ -344,8 +350,17 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                         Conflicts: conflicts, Failure: failure);
                 }).Subscribe(
                     candidate => {
+                        void ObserveTemporal(bool reached, DateTime? time, string? failure)
+                        {
+                            if (eventTimeBinding is { } binding && onTemporal is not null &&
+                                Volatile.Read(ref terminalSignaled) == 0 && !cancellationToken.IsCancellationRequested)
+                                onTemporal(EventTimeObservation.Create(candidate.Original, candidate.Source, binding,
+                                    reached, time, failure));
+                        }
+
                         if (candidate.Conflicts.Count > 0)
                         {
+                            ObserveTemporal(false, null, "schema-conflict");
                             var retained = ResourceOutputRecord.FromSource(candidate.Source, profile.Id, profile.Version);
                             var metadata = new Dictionary<string, object?>(retained.Metadata, StringComparer.OrdinalIgnoreCase) {
                                 ["queryDisposition"] = "schema-conflict"
@@ -358,6 +373,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                         var key = LogTelemetryKey.FromSourceEvent(candidate.Original);
                         if (candidate.Failure is not null)
                         {
+                            ObserveTemporal(false, null, candidate.Failure);
                             observer.OnNext(RetainQueryFailure(candidate.Source, profile, candidate.Failure) with { ObservationKey = key });
                             return;
                         }
@@ -366,6 +382,8 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                         capturedResult = null;
                         capturedFailure = null;
                         originalForCapture = eventTimeBinding is null ? null : candidate.Original;
+                        preparedReached = false;
+                        preparedTime = null;
                         try
                         {
                             TryNotifyKqlRows(kqlRows, rows => rows.OnNext(normalizer.CreateQueryRow(candidate.Source.ToKqlRow(), candidate.Source.DeclaredFieldTypes)));
@@ -383,6 +401,9 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                             capturedSource = null;
                             capturedResult = null;
                             capturedFailure = null;
+                            ObserveTemporal(preparedReached, preparedTime, failure);
+                            preparedReached = false;
+                            preparedTime = null;
                             if (failure is not null)
                                 observer.OnNext(RetainQueryFailure(candidate.Source, profile, failure) with { ObservationKey = key });
                             else if (result is not null)
