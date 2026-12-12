@@ -66,8 +66,12 @@ public sealed class AuditdEventAssembler
 
     private static SourceEvent BuildEvent(string id, IReadOnlyList<AuditdRecord> records)
     {
-        var eventFields = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) {
+        var timestamp = ParseOriginalTimestamp(id);
+        // Native Timestamp is an exact-case scalar. Audit record types are
+        // uppercase and remain independently addressable (e.g. TIMESTAMP).
+        var eventFields = new Dictionary<string, object?>(StringComparer.Ordinal) {
             ["ID"] = id,
+            ["Timestamp"] = timestamp?.UtcDateTime,
             ["RawEvent"] = records.Select(r => r.RawLine).ToArray()
         };
 
@@ -98,7 +102,7 @@ public sealed class AuditdEventAssembler
             Platform = "linux",
             Hostname = Environment.MachineName,
             ParserName = nameof(AuditdEventAssembler),
-            OriginalTimestamp = ParseOriginalTimestamp(id),
+            OriginalTimestamp = timestamp,
             RawPreserved = true
         };
 

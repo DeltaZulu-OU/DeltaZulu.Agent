@@ -398,7 +398,7 @@ public sealed class WindowsEventLogInput : ISourceInput
             ["MachineName"] = record.MachineName,
             ["ProcessId"] = record.ProcessId,
             ["ThreadId"] = record.ThreadId,
-            ["TimeCreated"] = record.TimeCreated,
+            ["TimeCreated"] = WindowsSourceEventMapper.NormalizeNativeTimestamp(record.TimeCreated),
             ["EventData"] = SafeGetEventData(record),
             ["RawEvent"] = SafeGet(record.ToXml)
         };

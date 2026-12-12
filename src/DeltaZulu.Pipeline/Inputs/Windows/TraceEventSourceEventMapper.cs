@@ -77,7 +77,8 @@ internal static class TraceEventSourceEventMapper
         Level = (int)data.Level,
         LevelName = data.Level.ToString(),
         Keywords = (long)data.Keywords,
-        TimestampUtc = data.TimeStamp,
+        // TraceEvent 4.0.2 returns a local presentation of its QPC-derived UTC instant.
+        TimestampUtc = data.TimeStamp.ToUniversalTime(),
         ProcessId = data.ProcessID,
         ThreadId = data.ThreadID,
         ActivityId = data.ActivityID,

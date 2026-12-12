@@ -127,6 +127,7 @@ public static class SchemaTextParser
             ], schema),
             "LinuxAuditd.AssembledEvent" => CreateFields([
                 ("ID", "string"),
+                ("Timestamp", "datetime"),
                 ("RawEvent", "dynamic"),
                 ("SYSCALL", "dynamic"),
                 ("EXECVE", "dynamic"),
