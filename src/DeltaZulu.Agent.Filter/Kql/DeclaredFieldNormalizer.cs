@@ -13,6 +13,7 @@ namespace DeltaZulu.Agent.Filter.Kql;
 public sealed class DeclaredFieldNormalizer
 {
     private readonly Dictionary<string, ScalarSymbol> _types = new(StringComparer.Ordinal);
+    private readonly string _sourceKind;
 
     // Reuse the existing native schema catalogue; producers name their contract
     // instead of maintaining a second set of scalar declarations.
@@ -28,6 +29,7 @@ public sealed class DeclaredFieldNormalizer
     public DeclaredFieldNormalizer(SchemaDescriptor schema)
     {
         ArgumentNullException.ThrowIfNull(schema);
+        _sourceKind = schema.SourceKind;
         foreach (var field in schema.Fields)
         {
             var type = KqlTypes.FromName(field.KqlType)
@@ -173,6 +175,19 @@ public sealed class DeclaredFieldNormalizer
     }
 
     internal bool IsDeclared(string field) => _types.ContainsKey(field);
+
+    internal TableSymbol CreateBindingTable(string table) =>
+        new TableSymbol(table, _types.Select(pair => new ColumnSymbol(pair.Key, pair.Value)).ToArray()).WithIsOpen(true);
+
+    // Known acquisition/runtime fields cannot establish observed source time.
+    // Other declared fields remain candidates, not evidence of clock quality.
+    internal bool IsEventTimeSourceCandidate(string field) =>
+        IsDeclared(field) &&
+        !field.Equals("source", StringComparison.OrdinalIgnoreCase) &&
+        !field.Equals("_metadata", StringComparison.OrdinalIgnoreCase) &&
+        !field.Equals("enrichment", StringComparison.OrdinalIgnoreCase) &&
+        !(_sourceKind.Equals("syslog", StringComparison.OrdinalIgnoreCase) &&
+            field.Equals("ReceivedAt", StringComparison.OrdinalIgnoreCase));
 
     public (IReadOnlyDictionary<string, object?> Fields, IReadOnlyDictionary<string, KqlLossReason> Losses)
         Normalize(IReadOnlyDictionary<string, object?> fields)

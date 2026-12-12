@@ -1,4 +1,5 @@
 using Kusto.Language;
+using Kusto.Language.Symbols;
 using Kusto.Language.Syntax;
 
 namespace DeltaZulu.Agent.Filter.Kql;
@@ -14,7 +15,21 @@ internal static class ProductionQueryAdmission
 
     internal static QueryFieldLineage Compile(string query, string table, DeclaredFieldNormalizer normalizer)
     {
-        var code = KustoCode.Parse(query);
+        return Compile(KustoCode.Parse(query), table, normalizer, allowTimestampConversion: false);
+    }
+
+    // Candidate only: production activation and mandatory migration are separate gates.
+    internal static EventTimeBinding CompileEventTime(string query, string table, DeclaredFieldNormalizer normalizer)
+    {
+        var source = normalizer.CreateBindingTable(table);
+        var code = KustoCode.ParseAndAnalyze(query, GlobalState.Default.WithDatabase(new DatabaseSymbol("agent", source)));
+        _ = Compile(code, table, normalizer, allowTimestampConversion: true);
+        return EventTimeBinding.FromBoundQuery(code, source, normalizer);
+    }
+
+    private static QueryFieldLineage Compile(KustoCode code, string table, DeclaredFieldNormalizer normalizer,
+        bool allowTimestampConversion)
+    {
         var lineage = QueryFieldLineage.Compile(code, table);
         if (!lineage.Supported)
             throw new NotSupportedException("Production profiles require one source table and qualified where, project or extend stages with explicit row-local lineage.");
@@ -36,7 +51,8 @@ internal static class ProductionQueryAdmission
             throw new NotSupportedException("Nested tabular operations are not supported in production profiles.");
 
         foreach (var call in code.Syntax.GetDescendants<FunctionCallExpression>())
-            if (!Functions.Contains(call.Name.SimpleName))
+            if (!Functions.Contains(call.Name.SimpleName) &&
+                !(allowTimestampConversion && call.Name.SimpleName == "todatetime"))
                 throw new NotSupportedException($"Scalar function '{call.Name.SimpleName}' is not qualified for production profiles.");
 
         return lineage;

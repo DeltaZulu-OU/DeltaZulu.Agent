@@ -5,6 +5,9 @@
     <AssemblyName>DeltaZulu.Agent.Filter</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="DeltaZulu.Agent.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Remove="Prefilter\Windows\**\*.cs" />
   </ItemGroup>
   <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
