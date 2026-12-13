@@ -24,13 +24,11 @@ internal static class EtwTdhEventFields
 
     private static IReadOnlyDictionary<string, object?> Materialize(IDictionary<string, object> fields)
     {
-        var materialized = new Dictionary<string, object?>(fields.Count, StringComparer.OrdinalIgnoreCase);
-        foreach (var field in fields)
-        {
-            materialized[field.Key] = field.Value;
-        }
-
-        return EtwSourceContractNormalizer.NormalizeTdh(materialized);
+        // Tx's lazy dictionary materializes on Keys access. Do not rely on
+        // Count or fold case-distinct source fields before normalization.
+        _ = fields.Keys;
+        return EtwSourceContractNormalizer.NormalizeTdh(fields.Select(static pair =>
+            new KeyValuePair<string, object?>(pair.Key, pair.Value)));
     }
 
     private static bool IsUnmaterializableTdhEvent(Exception exception) =>

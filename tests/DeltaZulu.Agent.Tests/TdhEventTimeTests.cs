@@ -69,6 +69,25 @@ public sealed class TdhEventTimeTests
         Assert.IsNull(Evaluate(fields).TemporalEvidence!.CandidateObservedTime);
     }
 
+    [TestMethod]
+    public void TdhMaterializerPreservesCaseDistinctHeaderAndPayloadFields()
+    {
+        var utc = new DateTime(2024, 3, 9, 10, 11, 12, DateTimeKind.Utc);
+        var raw = new Dictionary<string, object>(StringComparer.Ordinal) {
+            ["TimeCreated"] = utc,
+            ["TimeStamp"] = "canonical spelling payload",
+            ["Timestamp"] = "alternate spelling payload",
+            ["timestamp"] = "lowercase payload"
+        };
+        Assert.IsTrue(EtwTdhEventFields.TryMaterialize(raw, out var fields));
+        Assert.AreEqual(utc, fields["TimeStamp"]);
+        Assert.AreEqual("alternate spelling payload", fields["Timestamp"]);
+        Assert.AreEqual("lowercase payload", fields["timestamp"]);
+        var collisions = Assert.IsInstanceOfType<Dictionary<string, object?>>(fields["EtwPayloadCollisions"]);
+        Assert.AreEqual("canonical spelling payload", collisions["TimeStamp"]);
+        Assert.AreEqual(utc, Evaluate(fields).TemporalEvidence!.CandidateObservedTime);
+    }
+
     private static ResourceOutputRecord Evaluate(IReadOnlyDictionary<string, object?> fields)
     {
         var source = WindowsSourceEventMapper.FromDictionary(fields, "WindowsEtw", "etl", "test") with {
