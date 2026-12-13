@@ -1,3 +1,6 @@
+using System.Globalization;
+using DeltaZulu.Pipeline.Core.Events;
+
 namespace DeltaZulu.Pipeline.Inputs.Etw;
 
 /// <summary>
@@ -31,7 +34,7 @@ public static class EtwSourceContractNormalizer
         CopyHeader(normalized, "LevelCode", ["LevelCode", "LevelValue", "Level"], ToInt32);
         CopyHeader(normalized, "Level", ["LevelName", "Level"], ToStringValue);
         CopyHeader(normalized, nameof(NativeEtwEnvelope.Keywords), ["Keywords", "Keyword"], ToInt64);
-        CopyHeader(normalized, "TimeStamp", ["TimeStamp", "Timestamp", "TimestampUtc"], ToTimestamp);
+        NormalizeTimestamp(normalized);
         CopyHeader(normalized, nameof(NativeEtwEnvelope.ProcessId), ["ProcessId", "ProcessID", "PID"], ToInt32);
         CopyHeader(normalized, nameof(NativeEtwEnvelope.ThreadId), ["ThreadId", "ThreadID", "TID"], ToInt32);
         CopyValue(normalized, nameof(NativeEtwEnvelope.ActivityId), ["ActivityId", "ActivityID"], ToGuid);
@@ -87,13 +90,6 @@ public static class EtwSourceContractNormalizer
         string canonicalName,
         IEnumerable<string> aliases,
         Func<object?, long?> convert) =>
-        CopyValue(fields, canonicalName, aliases, convert);
-
-    private static void CopyHeader(
-        IDictionary<string, object?> fields,
-        string canonicalName,
-        IEnumerable<string> aliases,
-        Func<object?, DateTime?> convert) =>
         CopyValue(fields, canonicalName, aliases, convert);
 
     private static void CopyValue<T>(
@@ -173,11 +169,47 @@ public static class EtwSourceContractNormalizer
         }
     }
 
-    private static DateTime? ToTimestamp(object? value) => value switch
+    private static void NormalizeTimestamp(Dictionary<string, object?> fields)
     {
-        DateTime timestamp => timestamp,
-        DateTimeOffset timestamp => timestamp.UtcDateTime,
-        _ when DateTime.TryParse(value?.ToString(), out var timestamp) => timestamp,
-        _ => null
-    };
+        // Tx's TDH event envelope exposes TimeCreated as UTC. Prefer it over
+        // compatibility aliases, and never recover an invalid header from a
+        // different payload timestamp.
+        string? selected = null;
+        foreach (var name in new[] { "TimeCreated", "TimeStamp", "Timestamp", "TimestampUtc" })
+        {
+            if (fields.ContainsKey(name))
+            {
+                selected = name;
+                break;
+            }
+        }
+        if (selected is null)
+            return;
+
+        var raw = fields[selected];
+        DateTime? timestamp = raw switch {
+            DateTime { Kind: DateTimeKind.Utc } utc => utc,
+            DateTimeOffset offset => offset.UtcDateTime,
+            string text when EventTimeObservation.HasExplicitClockContext(text) &&
+                DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+                    => parsed.UtcDateTime,
+            _ => null
+        };
+
+        // Preserve displaced canonical input independently of the interpreted
+        // UTC carrier. Reuse the existing ETW collision evidence map; a
+        // provider-supplied map must not be overwritten without preservation.
+        if (fields.TryGetValue("TimeStamp", out var previous) &&
+            !(previous is DateTime { Kind: DateTimeKind.Utc } utc && timestamp == utc) &&
+            !(previous is null && timestamp is null))
+        {
+            var collisions = new Dictionary<string, object?>(StringComparer.Ordinal) {
+                ["TimeStamp"] = previous
+            };
+            if (fields.TryGetValue("EtwPayloadCollisions", out var existing))
+                collisions.Add("EtwPayloadCollisions", existing);
+            fields["EtwPayloadCollisions"] = collisions;
+        }
+        fields["TimeStamp"] = timestamp;
+    }
 }

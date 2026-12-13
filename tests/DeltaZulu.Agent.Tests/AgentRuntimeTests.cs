@@ -723,6 +723,98 @@ public sealed class AgentRuntimeTests
         Assert.AreEqual(4L, observations.SnapshotSourceReads().ReadCount);
     }
 
+    [TestMethod]
+    public async Task ReloadableProfile_TemporalEvidenceSurvivesActualRuntimeReloadAndDelayedOutput()
+    {
+        using var source = new Subject<SourceEvent>();
+        using var input = new TrackedInput(source);
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        using var executor = new DeltaZulu.Agent.Filter.Kql.ResourceKqlProfileExecutor(interactive: false, requireEventTime: true);
+        var observations = new AgentObservationAccumulator();
+        var initial = CreateProfile("initial");
+        initial.Input.Schema = "value:long,Before:datetime,After:datetime";
+        initial.Filter.Query = "Source | extend EventTime = Before | where value > 0 | project value";
+        var replacement = CreateProfile("replacement");
+        replacement.Input.Schema = "value:long,Before:datetime,After:datetime";
+        replacement.Filter.Query = "Source | extend EventTime = After | where value < 0 | project value";
+        var reloads = new ProfileReloadSource(initial);
+        var sink = new RecordingSink {
+            BeforeWrite = () => {
+                entered.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(15)))
+                    throw new TimeoutException("Test output gate was not released.");
+            }
+        };
+        var runtime = new AgentRuntime([
+            new ProfileBinding(input, initial, executor, reloads),
+            new ProfileBinding(new TestInput([]), CreateProfile("empty"), new PassthroughExecutor())
+        ], sink, observations);
+        var run = Task.Run(() => runtime.Run(TestContext.CancellationToken));
+        var metadata = new CollectorObservationMetadata();
+        var before = new DateTime(2024, 3, 9, 10, 11, 12, DateTimeKind.Utc);
+        var after = before.AddDays(1);
+        SourceEvent Event(long value) => CreateEvent("test") with {
+            Fields = new Dictionary<string, object?> { ["value"] = value, ["Before"] = before, ["After"] = after }
+        };
+        try
+        {
+            Assert.IsTrue(input.Opened.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+            source.OnNext(Event(-1));
+            source.OnNext(Event(1));
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken));
+            var invalid = CreateProfile("invalid");
+            invalid.Input.Schema = initial.Input.Schema;
+            invalid.Filter.Query = "Source | where value > 0";
+            Assert.ThrowsExactly<DeltaZulu.Agent.Filter.Kql.KqlQueryExecutionException>(() => reloads.NotifyProfileChanged(invalid));
+            Assert.AreSame(initial, reloads.Current);
+            reloads.NotifyProfileChanged(replacement);
+            source.OnNext(Event(1));
+            source.OnNext(Event(-1));
+            var pending = observations.SnapshotPipelineCounts(metadata);
+            Assert.HasCount(2, pending);
+            foreach (var count in pending)
+            {
+                Assert.AreEqual(2L, count.ReadCount);
+                Assert.AreEqual(1L, count.DiscardedCount);
+                Assert.AreEqual(1L, count.KeptAfterFilterCount);
+                Assert.AreEqual(1L, count.ForwardAttemptedCount);
+                Assert.AreEqual(1L, count.PendingForwardCount);
+                Assert.AreEqual(0L, count.ForwardedCount);
+                Assert.AreEqual(0L, count.UnclassifiedCount);
+            }
+            Assert.IsTrue(pending.Any(c => c.Metadata.ProfileId == "initial"));
+            Assert.IsTrue(pending.Any(c => c.Metadata.ProfileId == "replacement"));
+        }
+        finally
+        {
+            release.Set();
+            source.OnCompleted();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+        }
+        Assert.IsTrue(run.Result.Success);
+        var completed = observations.SnapshotPipelineCounts(metadata);
+        Assert.HasCount(2, completed);
+        foreach (var count in completed)
+        {
+            Assert.AreEqual(1L, count.ForwardedCount);
+            Assert.AreEqual(0L, count.PendingForwardCount);
+        }
+        Assert.HasCount(2, sink.Records);
+        Assert.AreEqual("initial", sink.Records[0].Metadata["profileId"]);
+        Assert.AreEqual("replacement", sink.Records[1].Metadata["profileId"]);
+        Assert.AreEqual(4L, observations.SnapshotSourceReads().ReadCount);
+        Assert.IsNotNull(sink.Records[0].TemporalEvidence);
+        Assert.IsNotNull(sink.Records[1].TemporalEvidence);
+        Assert.AreEqual("Before", sink.Records[0].TemporalEvidence!.SourceField);
+        Assert.AreEqual("After", sink.Records[1].TemporalEvidence!.SourceField);
+        Assert.AreEqual(before, sink.Records[0].TemporalEvidence!.CandidateObservedTime);
+        Assert.AreEqual(after, sink.Records[1].TemporalEvidence!.CandidateObservedTime);
+        Assert.IsTrue(sink.Records.All(record => !record.Event.ContainsKey("EventTime")));
+        foreach (var record in sink.Records)
+            Assert.AreEqual(record.AcquisitionId, record.TemporalEvidence!.Original.Metadata.EventUid);
+    }
+
     private sealed class TrackedInput(IObservable<SourceEvent> source, Action? beforeClose = null) : ISourceInput, IDisposable
     {
         public string Name => "tracked";

@@ -21,12 +21,23 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
     private static readonly Lazy<bool> ScalarFunctionsRegistered = new(RegisterScalarFunctions, LazyThreadSafetyMode.ExecutionAndPublication);
 
     private readonly bool _interactive;
+    private readonly bool _requireEventTime;
     private readonly Lock _gate = new();
     private readonly List<IDisposable> _subscriptions = [];
     private readonly List<string> _temporaryQueryFiles = [];
     private int _disposed;
 
-    public ResourceKqlProfileExecutor(bool interactive = false) => _interactive = interactive;
+    public ResourceKqlProfileExecutor(bool interactive = false) : this(interactive, requireEventTime: false) { }
+
+    // Qualification mode uses the real runtime entry points without changing
+    // the default production behaviour before bundled profile migration.
+    internal ResourceKqlProfileExecutor(bool interactive, bool requireEventTime)
+    {
+        if (interactive && requireEventTime)
+            throw new ArgumentException("EventTime requires production query admission.", nameof(requireEventTime));
+        _interactive = interactive;
+        _requireEventTime = requireEventTime;
+    }
 
     public void ValidateProfile(ResourceProfile profile)
     {
@@ -42,7 +53,10 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
         {
             var normalizer = DeclaredFieldNormalizer.ForProfile(table, profile);
             normalized = NormalizeQueryForRxKql(query, table, observableName);
-            _ = ProductionQueryAdmission.Compile(normalized, observableName, normalizer);
+            if (_requireEventTime)
+                _ = ProductionQueryAdmission.CompileEventTime(normalized, observableName, normalizer);
+            else
+                _ = ProductionQueryAdmission.Compile(normalized, observableName, normalizer);
         }
         catch (Exception ex)
         {
@@ -214,7 +228,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
             {
                 try
                 {
-                    if (onPrepared is null)
+                    if (!_requireEventTime && onPrepared is null)
                         lineage = ProductionQueryAdmission.Compile(normalizedQuery, observableName, normalizer);
                     else
                         eventTimeBinding = ProductionQueryAdmission.CompileEventTime(normalizedQuery, observableName, normalizer, out lineage);
@@ -270,7 +284,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                 };
 
                 KqlNodeHub hub;
-                if (eventTimeBinding is { } binding && onPrepared is not null)
+                if (eventTimeBinding is { } binding)
                 {
                     hub = new KqlNodeHub(handleOutput, (_, row) => {
                         if (Volatile.Read(ref terminalSignaled) != 0 || cancellationToken.IsCancellationRequested)
@@ -284,7 +298,7 @@ public sealed class ResourceKqlProfileExecutor : IProfileExecutor
                         };
                         preparedReached = true;
                         preparedTime = timestamp;
-                        onPrepared(originalForCapture, binding, timestamp);
+                        onPrepared?.Invoke(originalForCapture, binding, timestamp);
                     });
                     disposables.Add(hub._node);
                     disposables.Add(hub._outputSubscription);

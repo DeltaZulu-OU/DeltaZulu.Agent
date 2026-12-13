@@ -39,7 +39,8 @@ public sealed class EtlFileInput : ISourceInput
                 return Observable.Empty<SourceEvent>();
             }
 
-            return Observable.Return(WindowsSourceEventMapper.FromDictionary(fields, "WindowsEtw", Name, nameof(EtlFileInput)));
+            return Observable.Return(WindowsSourceEventMapper.FromDictionary(fields, "WindowsEtw", Name, nameof(EtlFileInput))
+                with { NativeSchema = "WindowsEtw.Native" });
         }
         catch (Exception ex)
         {

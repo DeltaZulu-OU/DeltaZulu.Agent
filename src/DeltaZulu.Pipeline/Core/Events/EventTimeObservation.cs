@@ -64,7 +64,7 @@ internal sealed partial record EventTimeObservation(
             availability, nullReason, loss, failure);
     }
 
-    private static bool HasExplicitClockContext(object value) => value switch {
+    internal static bool HasExplicitClockContext(object value) => value switch {
         DateTime { Kind: DateTimeKind.Utc } => true,
         DateTimeOffset => true,
         // A deliberately narrow lexical qualification of explicit ISO offsets.
