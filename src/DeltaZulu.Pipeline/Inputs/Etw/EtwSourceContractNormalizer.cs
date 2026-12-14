@@ -200,7 +200,7 @@ public static class EtwSourceContractNormalizer
         // UTC carrier. Reuse the existing ETW collision evidence map; a
         // provider-supplied map must not be overwritten without preservation.
         if (fields.TryGetValue("TimeStamp", out var previous) &&
-            !(previous is DateTime { Kind: DateTimeKind.Utc } utc && timestamp == utc) &&
+            !(previous is DateTime { Kind: DateTimeKind.Utc } previousUtc && timestamp == previousUtc) &&
             !(previous is null && timestamp is null))
         {
             var collisions = new Dictionary<string, object?>(StringComparer.Ordinal) {
